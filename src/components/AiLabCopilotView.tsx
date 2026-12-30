@@ -100,17 +100,64 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
       isSyntheticTestData: processed.raw.isSynthetic,
       instrument: `${inst.manufacturer} ${inst.model} (${inst.technique})`,
       detector: `${det.code} (${det.name})`,
+      pointCount: processed.raw.times.length,
       noiseRms: Number(processed.noiseRms.toFixed(4)),
+      noiseAnalysis: processed.noiseAnalysis
+        ? {
+            method: processed.noiseAnalysis.methodUsed,
+            rawNoiseMad: Number(processed.noiseAnalysis.rawNoiseMad.toFixed(4)),
+            diffNoiseMad: Number(processed.noiseAnalysis.diffNoiseMad.toFixed(4)),
+            windowedBaselineNoise: Number(processed.noiseAnalysis.windowedBaselineNoise.toFixed(4)),
+            peakFreeRegionPercent: Number((processed.noiseAnalysis.peakFreeRegionFraction * 100).toFixed(1)),
+            peaksDominateSignal: processed.noiseAnalysis.peaksDominateSignal,
+          }
+        : null,
+      dataValidation: processed.validation
+        ? {
+            duplicateTimestampCount: processed.validation.duplicateTimestampCount,
+            duplicateStrategy: processed.validation.duplicateStrategy,
+            nanOrInfCount: processed.validation.nanCount + processed.validation.infinityCount,
+            irregularSamplingDetected: processed.validation.irregularSamplingDetected,
+            samplingCvPercent: Number(processed.validation.samplingCvPercent.toFixed(1)),
+            saturationPlateauPoints: processed.validation.saturationPlateauPoints,
+          }
+        : null,
+      processingParameters: {
+        profile: processed.params.profileId ?? 'custom',
+        smoothing: `${processed.params.smoothingMethod} (w=${processed.params.smoothingWindow})`,
+        baseline: processed.params.baselineMethod,
+        snrThreshold: processed.params.snrThreshold,
+        minProminencePercent: processed.params.minPeakProminencePercent,
+        minPeakWidth: processed.params.minPeakWidth,
+        minPeakDistance: processed.params.minPeakDistance ?? 0,
+        integrationMethod: processed.params.integrationMethod,
+      },
+      smoothingDistortionWarning: processed.smoothingDistortionWarning ?? null,
       baselineDriftPercent: Number(processed.baselineDriftPercent.toFixed(2)),
+      candidateSummary: {
+        rawMaximaScanned: processed.totalRawMaximaCount ?? 0,
+        acceptedPeaks: processed.peaks.length,
+        uncertainCandidates: processed.totalUncertainCount ?? 0,
+        rejectedCandidates: processed.totalRejectedCount ?? 0,
+        sampleRejectedReasons: (processed.rejectedCandidates ?? []).slice(0, 6).map((c) => ({
+          rt: Number(c.retentionTime.toFixed(3)),
+          classification: c.classification,
+          snr: Number(c.snr.toFixed(1)),
+          reason: c.reasons[0] ?? 'Below detection thresholds',
+        })),
+      },
       peaksCount: processed.peaks.length,
       peaks: processed.peaks.slice(0, 14).map((p) => ({
         id: p.id,
+        classification: p.classification ?? 'confirmed',
         rt: Number(p.retentionTime.toFixed(3)),
         area: Number(p.area.toFixed(2)),
         areaPercent: Number(p.areaPercent.toFixed(2)),
+        prominence: Number((p.prominence ?? p.height).toFixed(2)),
         tf: Number(p.tailingFactor.toFixed(2)),
         snr: Number(p.snr.toFixed(1)),
         platesN: Math.round(p.theoreticalPlates),
+        flags: p.flags,
       })),
       resolutions: processed.resolutions.slice(0, 10).map((r) => ({
         pair: `${r.peakAId}-${r.peakBId}`,
@@ -216,14 +263,16 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
 
   const quickPrompts = isAr
     ? [
-        'لماذا قد تكون نسبة الاسترجاع (Recovery %) منخفضة؟ افحص القيم الفعلية ومعامل التخفيف.',
+        'اشرح لماذا تم رفض المرشحين الضوضائيين وما إذا كانت إعدادات التنعيم وخط الأساس مناسبة دون تشويه القمم.',
         'فسّر سلوك القمم المتداخلة والتذييل (Tf) واقترح تجارب تحقق عملية.',
+        'لماذا قد تكون نسبة الاسترجاع (Recovery %) منخفضة؟ افحص القيم الفعلية ومعامل التخفيف.',
         'قيّم منحنى المعايرة وبواقي الانحدار وحدود LOD/LOQ والارتياب ±U95.',
         'اشرح تنبيهات ضبط الجودة (Westgard) وملخص التحقق من الطريقة.',
       ]
     : [
+        'Explain why the rejected candidates were filtered as noise and suggest baseline/smoothing parameter tuning if needed.',
+        'Investigate overlapping peaks (Rs), tailing (Tf), and baseline drift in the active chromatogram.',
         'Inspect sample recovery %, spike concentration, and dilution factor — why might recovery deviate?',
-        'Investigate unusual peak tailing (Tf), co-elution (Rs), and baseline drift in the active chromatogram.',
         'Interpret calibration linearity, residuals, ±U95 uncertainty, and ICH Q2(R2) validation status.',
         'Explain the active QC Westgard out-of-control flags and suggest verification experiments.',
       ];
@@ -320,8 +369,17 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
                   <span className="truncate max-w-[165px] font-semibold">{processed.raw.name}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Detected Peaks:</span>
-                  <span>{processed.peaks.length} · RMS {processed.noiseRms.toFixed(3)}</span>
+                  <span>Peaks (Acc/Unc/Rej):</span>
+                  <span>
+                    {processed.peaks.length} / {processed.totalUncertainCount ?? 0} /{' '}
+                    {processed.totalRejectedCount ?? 0}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Noise RMS / Drift:</span>
+                  <span>
+                    {processed.noiseRms.toFixed(3)} · {processed.baselineDriftPercent.toFixed(1)}%
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Calibration R²:</span>

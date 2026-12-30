@@ -209,6 +209,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/public/platform-guide.pdf"
+            download="ChromAI-5.0-Platform-Guide-AR.pdf"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md whitespace-nowrap shrink-0 text-slate-800 dark:text-slate-100"
+          >
+            <FileText className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+            {language === 'ar' ? 'دليل المنصة الشامل (PDF)' : 'Platform Guide (PDF)'}
+          </a>
           <button
             type="button"
             onClick={() => {

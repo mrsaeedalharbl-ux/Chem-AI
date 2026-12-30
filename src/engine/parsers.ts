@@ -1,4 +1,9 @@
 import { readFirstXlsxSheet } from '../utils/safeXlsx';
+import {
+  DataValidationIssue,
+  DataValidationReport,
+  DuplicateTimestampStrategy,
+} from './types';
 
 export interface ParsedTabularPreview {
   detectedFormat:
@@ -23,7 +28,9 @@ export interface ParsedTabularPreview {
 export interface ExtractedTrace {
   times: number[];
   signals: number[];
+  originalRowIndices: number[];
   droppedRows: number;
+  validation: DataValidationReport;
 }
 
 /**
@@ -405,41 +412,293 @@ export function parseChromatogramExcel(buffer: ArrayBuffer): ParsedTabularPrevie
   };
 }
 
+function computeMedian(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
+}
+
 /**
- * Extract clean monotonic numeric (times, signals) arrays given user-confirmed column indices.
+ * Validate numeric time/signal arrays directly (also used for programmatic / synthetic / stored traces).
+ * Never mutates input arrays; returns a full DataValidationReport plus clean sorted arrays if needed.
+ */
+export function validateRawArrays(
+  rawTimes: readonly number[],
+  rawSignals: readonly number[],
+  timeUnit: 'min' | 's' = 'min',
+  duplicateStrategy: DuplicateTimestampStrategy = 'average'
+): ExtractedTrace {
+  const n = Math.min(rawTimes.length, rawSignals.length);
+  let nanCount = 0;
+  let infinityCount = 0;
+  let nonNumericCount = 0;
+  const validPairs: { t: number; y: number; rowIdx: number }[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const t = rawTimes[i];
+    const y = rawSignals[i];
+    if (typeof t !== 'number' || typeof y !== 'number') {
+      nonNumericCount++;
+      continue;
+    }
+    if (Number.isNaN(t) || Number.isNaN(y)) {
+      nanCount++;
+      continue;
+    }
+    if (!Number.isFinite(t) || !Number.isFinite(y)) {
+      infinityCount++;
+      continue;
+    }
+    validPairs.push({ t, y, rowIdx: i });
+  }
+
+  let isMonotonicOriginal = true;
+  for (let i = 1; i < validPairs.length; i++) {
+    if (validPairs[i].t < validPairs[i - 1].t) {
+      isMonotonicOriginal = false;
+      break;
+    }
+  }
+
+  let wasSortedByTime = false;
+  if (!isMonotonicOriginal) {
+    validPairs.sort((a, b) => a.t - b.t || a.rowIdx - b.rowIdx);
+    wasSortedByTime = true;
+  }
+
+  // Documented duplicate-timestamp aggregation (never silently overwrites with exponential decay)
+  const times: number[] = [];
+  const signals: number[] = [];
+  const originalRowIndices: number[] = [];
+  let duplicateTimestampCount = 0;
+
+  let idx = 0;
+  while (idx < validPairs.length) {
+    const groupStart = idx;
+    const baseT = validPairs[idx].t;
+    while (
+      idx + 1 < validPairs.length &&
+      Math.abs(validPairs[idx + 1].t - baseT) < 1e-9
+    ) {
+      idx++;
+    }
+    const groupLen = idx - groupStart + 1;
+    if (groupLen === 1) {
+      times.push(validPairs[groupStart].t);
+      signals.push(validPairs[groupStart].y);
+      originalRowIndices.push(validPairs[groupStart].rowIdx);
+    } else {
+      duplicateTimestampCount += groupLen - 1;
+      const ys: number[] = [];
+      let sum = 0;
+      for (let k = groupStart; k <= idx; k++) {
+        ys.push(validPairs[k].y);
+        sum += validPairs[k].y;
+      }
+      let resolvedY = sum / groupLen;
+      let resolvedRow = validPairs[groupStart].rowIdx;
+      if (duplicateStrategy === 'keep-first') {
+        resolvedY = ys[0];
+        resolvedRow = validPairs[groupStart].rowIdx;
+      } else if (duplicateStrategy === 'keep-last') {
+        resolvedY = ys[ys.length - 1];
+        resolvedRow = validPairs[idx].rowIdx;
+      } else if (duplicateStrategy === 'median') {
+        resolvedY = computeMedian(ys);
+        resolvedRow = validPairs[groupStart].rowIdx;
+      }
+      times.push(baseT);
+      signals.push(resolvedY);
+      originalRowIndices.push(resolvedRow);
+    }
+    idx++;
+  }
+
+  // Sampling interval diagnostics (avoid full-array sort on huge datasets by strided sampling for median/CV)
+  let minDt = Infinity;
+  let maxDt = 0;
+  let dtSum = 0;
+  let dtCount = 0;
+  const dtSampleStep = Math.max(1, Math.floor(times.length / 8000));
+  const dtSamples: number[] = [];
+
+  for (let i = 1; i < times.length; i++) {
+    const dt = times[i] - times[i - 1];
+    if (dt > 0) {
+      if (dt < minDt) minDt = dt;
+      if (dt > maxDt) maxDt = dt;
+      dtSum += dt;
+      dtCount++;
+      if (i % dtSampleStep === 0) dtSamples.push(dt);
+    }
+  }
+  if (!Number.isFinite(minDt)) minDt = 0;
+  const meanDt = dtCount > 0 ? dtSum / dtCount : 0;
+  const medianDt = dtSamples.length > 0 ? computeMedian(dtSamples) : meanDt;
+
+  let dtVar = 0;
+  for (const d of dtSamples) {
+    const diff = d - meanDt;
+    dtVar += diff * diff;
+  }
+  const dtStd = dtSamples.length > 1 ? Math.sqrt(dtVar / (dtSamples.length - 1)) : 0;
+  const samplingCvPercent = meanDt > 1e-12 ? (dtStd / meanDt) * 100 : 0;
+  const irregularSamplingDetected =
+    dtCount >= 5 && (samplingCvPercent > 10 || (medianDt > 1e-12 && maxDt / medianDt > 2.5));
+
+  const secondsPerUnit = timeUnit === 'min' ? 60 : 1;
+  const samplingRateHzEstimate =
+    medianDt > 1e-12 ? 1 / (medianDt * secondsPerUnit) : 0;
+
+  // Signal range, negative values, and flat-top saturation plateau detection
+  let minSignal = Infinity;
+  let maxSignal = -Infinity;
+  let negativeSignalCount = 0;
+  for (let i = 0; i < signals.length; i++) {
+    const v = signals[i];
+    if (v < minSignal) minSignal = v;
+    if (v > maxSignal) maxSignal = v;
+    if (v < 0) negativeSignalCount++;
+  }
+  if (!Number.isFinite(minSignal)) {
+    minSignal = 0;
+    maxSignal = 0;
+  }
+
+  let saturationPlateauPoints = 0;
+  const span = maxSignal - minSignal;
+  if (span > 1e-9 && signals.length >= 10) {
+    const ceilThreshold = minSignal + span * 0.985;
+    const flatTol = Math.max(span * 1e-4, 1e-6);
+    let runLen = 0;
+    for (let i = 1; i < signals.length; i++) {
+      if (signals[i] >= ceilThreshold && Math.abs(signals[i] - signals[i - 1]) <= flatTol) {
+        runLen++;
+      } else {
+        if (runLen >= 4) saturationPlateauPoints += runLen + 1;
+        runLen = 0;
+      }
+    }
+    if (runLen >= 4) saturationPlateauPoints += runLen + 1;
+  }
+
+  const issues: DataValidationIssue[] = [];
+  if (nanCount > 0) {
+    issues.push({
+      code: 'NAN_VALUES',
+      severity: 'warning',
+      count: nanCount,
+      messageEn: `${nanCount} NaN/missing measurement(s) excluded from numeric array while preserving original row indices.`,
+      messageAr: `تم استبعاد ${nanCount} قيمة مفقودة (NaN) مع الاحتفاظ بفهارس الصفوف الأصلية.`,
+    });
+  }
+  if (infinityCount > 0) {
+    issues.push({
+      code: 'INFINITY_VALUES',
+      severity: 'warning',
+      count: infinityCount,
+      messageEn: `${infinityCount} infinite value(s) detected and quarantined during validation.`,
+      messageAr: `تم رصد وعزل ${infinityCount} قيمة غير منتهية (Infinity) أثناء التحقق.`,
+    });
+  }
+  if (duplicateTimestampCount > 0) {
+    issues.push({
+      code: 'DUPLICATE_TIMESTAMPS',
+      severity: 'warning',
+      count: duplicateTimestampCount,
+      messageEn: `${duplicateTimestampCount} duplicate timestamp(s) resolved using documented '${duplicateStrategy}' strategy.`,
+      messageAr: `تمت معالجة ${duplicateTimestampCount} طابع زمني مكرر باستخدام إستراتيجية '${duplicateStrategy}' الموثقة.`,
+    });
+  }
+  if (!isMonotonicOriginal) {
+    issues.push({
+      code: 'NON_MONOTONIC_TIME',
+      severity: 'warning',
+      messageEn: 'Time axis was not strictly monotonic ascending; sorted by timestamp while preserving original row indices.',
+      messageAr: 'المحور الزمني لم يكن مرتباً تصاعدياً بشكل صارم؛ تم ترتيبه مع حفظ الفهارس الأصلية.',
+    });
+  }
+  if (irregularSamplingDetected) {
+    issues.push({
+      code: 'IRREGULAR_SAMPLING',
+      severity: 'info',
+      messageEn: `Irregular sampling intervals detected (median Δt=${medianDt.toFixed(5)} ${timeUnit}, CV=${samplingCvPercent.toFixed(1)}%). Time-unit distance and variable-Δt trapezoidal integration applied.`,
+      messageAr: `تم رصد فواصل أخذ عينات غير منتظمة (الوسيط Δt=${medianDt.toFixed(5)} ${timeUnit}، معامل التباين ${samplingCvPercent.toFixed(1)}%). يتم استخدام التكامل بالزمن الفعلي.`,
+    });
+  }
+  if (negativeSignalCount > 0) {
+    issues.push({
+      code: 'NEGATIVE_SIGNALS',
+      severity: 'info',
+      count: negativeSignalCount,
+      messageEn: `${negativeSignalCount} negative signal reading(s) detected (min=${minSignal.toFixed(3)}). Baseline correction will preserve true positive peaks above negative baseline.`,
+      messageAr: `تم رصد ${negativeSignalCount} قراءة إشارة سالبة (الأدنى ${minSignal.toFixed(3)}). سيعالج تصحيح خط الأساس القمم الموجبة بدقة.`,
+    });
+  }
+  if (saturationPlateauPoints > 0) {
+    issues.push({
+      code: 'DETECTOR_SATURATION_RAW',
+      severity: 'critical',
+      count: saturationPlateauPoints,
+      messageEn: `Possible detector saturation plateau detected (${saturationPlateauPoints} clipped apex points near max=${maxSignal.toFixed(2)}).`,
+      messageAr: `احتمالية تشبع الكاشف (${saturationPlateauPoints} نقطة مسطحة قرب الحد الأعلى ${maxSignal.toFixed(2)}).`,
+    });
+  }
+
+  return {
+    times,
+    signals,
+    originalRowIndices,
+    droppedRows: nanCount + infinityCount + nonNumericCount,
+    validation: {
+      originalRowCount: n,
+      validPointCount: times.length,
+      nanCount,
+      infinityCount,
+      nonNumericCount,
+      duplicateTimestampCount,
+      duplicateStrategy,
+      isMonotonicOriginal,
+      wasSortedByTime,
+      irregularSamplingDetected,
+      medianDt,
+      minDt,
+      maxDt,
+      samplingRateHzEstimate,
+      samplingCvPercent,
+      negativeSignalCount,
+      minSignal,
+      maxSignal,
+      saturationPlateauPoints,
+      originalRowIndices: originalRowIndices.length <= 25000 ? originalRowIndices : undefined,
+      issues,
+    },
+  };
+}
+
+/**
+ * Extract clean monotonic numeric (times, signals) arrays with full scientific validation report.
  */
 export function extractTraceFromTable(
   rows: readonly string[][],
   timeCol: number,
-  signalCol: number
+  signalCol: number,
+  duplicateStrategy: DuplicateTimestampStrategy = 'average',
+  timeUnit: 'min' | 's' = 'min'
 ): ExtractedTrace {
-  const pairs: { t: number; y: number }[] = [];
-  let droppedRows = 0;
+  const rawTimes: number[] = new Array<number>(rows.length);
+  const rawSignals: number[] = new Array<number>(rows.length);
 
-  for (const r of rows) {
-    const tVal = Number(r[timeCol]);
-    const yVal = Number(r[signalCol]);
-    if (Number.isFinite(tVal) && Number.isFinite(yVal)) {
-      pairs.push({ t: tVal, y: yVal });
-    } else {
-      droppedRows++;
-    }
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const tStr = (r[timeCol] ?? '').trim();
+    const yStr = (r[signalCol] ?? '').trim();
+    const tVal = tStr === '' ? NaN : Number(tStr);
+    const yVal = yStr === '' ? NaN : Number(yStr);
+    rawTimes[i] = tVal;
+    rawSignals[i] = yVal;
   }
 
-  // Sort by ascending time to guarantee strict integration ordering
-  pairs.sort((a, b) => a.t - b.t);
-
-  const times: number[] = [];
-  const signals: number[] = [];
-  for (const p of pairs) {
-    if (times.length > 0 && Math.abs(p.t - times[times.length - 1]) < 1e-9) {
-      // Average duplicate timestamps
-      signals[signals.length - 1] = 0.5 * (signals[signals.length - 1] + p.y);
-    } else {
-      times.push(p.t);
-      signals.push(p.y);
-    }
-  }
-
-  return { times, signals, droppedRows };
+  return validateRawArrays(rawTimes, rawSignals, timeUnit, duplicateStrategy);
 }

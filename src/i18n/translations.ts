@@ -23,17 +23,26 @@ export type NavSection =
   | 'chemometrics'
   | 'research'
   | 'workflows'
-  | 'security';
+  | 'security'
+  | 'organization'
+  | 'portal'
+  | 'reviews'
+  | 'methods'
+  | 'bi'
+  | 'developer'
+  | 'onboarding'
+  | 'platform-admin';
 
 export const TRANSLATIONS = {
   en: {
     appName: 'ChromAI',
-    tagline: 'AI Lab Edition — Analytical Chemistry Laboratory Platform',
+    tagline: 'Commercial Analytical Chemistry & Chromatography SaaS Platform',
     navGroups: {
       core: 'Chromatography',
       science: 'Analytical Science',
       aiQuality: 'AI & Quality',
       labOps: 'Lab Operations',
+      commercial: 'Commercial & SaaS',
       records: 'Records & System',
     },
     nav: {
@@ -60,6 +69,14 @@ export const TRANSLATIONS = {
       research: 'Scientific Research',
       workflows: 'Workflow Automation',
       security: 'Security & Privacy',
+      organization: 'Organization & Billing',
+      portal: 'Customer Portal & Shares',
+      reviews: 'Review & Approval',
+      methods: 'Method Library',
+      bi: 'Lab Business Intelligence',
+      developer: 'API & Webhooks',
+      onboarding: 'Setup Assistant',
+      'platform-admin': 'Platform Admin',
     },
     actions: {
       newAnalysis: 'New Analysis',
@@ -138,12 +155,13 @@ export const TRANSLATIONS = {
   },
   ar: {
     appName: 'ChromAI',
-    tagline: 'إصدار المختبر الذكي — منصة الكيمياء التحليلية الشاملة',
+    tagline: 'منصة الكيمياء التحليلية والكروماتوغرافيا التجارية SaaS',
     navGroups: {
       core: 'الكروماتوغرافيا',
       science: 'العلوم التحليلية',
       aiQuality: 'الذكاء وضبط الجودة',
       labOps: 'عمليات المختبر',
+      commercial: 'الأعمال والمنصة التجارية',
       records: 'السجلات والنظام',
     },
     nav: {
@@ -170,6 +188,14 @@ export const TRANSLATIONS = {
       research: 'مساعد المعرفة العلمية',
       workflows: 'أتمتة سير العمل',
       security: 'الأمن والخصوصية',
+      organization: 'المؤسسة والاشتراكات',
+      portal: 'بوابة العملاء والمشاركة',
+      reviews: 'المراجعة والاعتماد العلمي',
+      methods: 'مكتبة الطرق التحليلية',
+      bi: 'تحليلات أعمال المختبر BI',
+      developer: 'واجهة API والويب هوك',
+      onboarding: 'مساعد الإعداد الذكي',
+      'platform-admin': 'إدارة المنصة',
     },
     actions: {
       newAnalysis: 'تحليل جديد',

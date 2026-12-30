@@ -3,22 +3,28 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 
-export const CHROMAI_SOFTWARE_VERSION = 'ChromAI-4.0.0';
+export const CHROMAI_SOFTWARE_VERSION = 'ChromAI-5.0.0';
 export const CHROMAI_ALGORITHM_VERSION = 'DSP-2.1/Quant-2.0/QC-1.2';
 
 export type RbacRole =
-  | 'Laboratory Analyst'
-  | 'Laboratory Reviewer'
+  | 'Organization Owner'
+  | 'Laboratory Administrator'
   | 'QA Manager'
-  | 'Workspace Owner'
-  | 'Platform Support Administrator';
+  | 'Laboratory Reviewer'
+  | 'Laboratory Analyst'
+  | 'External Customer'
+  | 'Platform Support Administrator'
+  | 'Workspace Owner'; // V4.0 backwards-compatible alias (maps to Organization Owner privileges)
 
 export const VALID_RBAC_ROLES: readonly RbacRole[] = [
-  'Laboratory Analyst',
-  'Laboratory Reviewer',
+  'Organization Owner',
+  'Laboratory Administrator',
   'QA Manager',
-  'Workspace Owner',
+  'Laboratory Reviewer',
+  'Laboratory Analyst',
+  'External Customer',
   'Platform Support Administrator',
+  'Workspace Owner',
 ] as const;
 
 export interface RolePermissions {
@@ -29,38 +35,34 @@ export interface RolePermissions {
   canManageWorkspaceRoles: boolean;
   canManageBackups: boolean;
   canUseAiWithConsent: boolean;
+  canManageOrganization: boolean;
+  canManageBilling: boolean;
+  canManageMethods: boolean;
+  canApproveMethods: boolean;
+  canManageApiKeys: boolean;
+  canManageCustomerOrders: boolean;
+  canViewBi: boolean;
+  canAccessPlatformAdmin: boolean;
   hasAutomaticAnalyticalAccess: boolean;
 }
 
 export const ROLE_PERMISSION_MATRIX: Record<RbacRole, RolePermissions> = {
-  'Laboratory Analyst': {
+  'Organization Owner': {
     canViewOwnWorkspace: true,
     canCreateEditAnalyses: true,
     canDeleteOwnAnalyses: true,
-    canReviewApproveRuns: false,
-    canManageWorkspaceRoles: false,
-    canManageBackups: false,
-    canUseAiWithConsent: true,
-    hasAutomaticAnalyticalAccess: false,
-  },
-  'Laboratory Reviewer': {
-    canViewOwnWorkspace: true,
-    canCreateEditAnalyses: true,
-    canDeleteOwnAnalyses: false,
-    canReviewApproveRuns: true,
-    canManageWorkspaceRoles: false,
-    canManageBackups: false,
-    canUseAiWithConsent: true,
-    hasAutomaticAnalyticalAccess: false,
-  },
-  'QA Manager': {
-    canViewOwnWorkspace: true,
-    canCreateEditAnalyses: true,
-    canDeleteOwnAnalyses: false,
     canReviewApproveRuns: true,
     canManageWorkspaceRoles: true,
     canManageBackups: true,
     canUseAiWithConsent: true,
+    canManageOrganization: true,
+    canManageBilling: true,
+    canManageMethods: true,
+    canApproveMethods: true,
+    canManageApiKeys: true,
+    canManageCustomerOrders: true,
+    canViewBi: true,
+    canAccessPlatformAdmin: false,
     hasAutomaticAnalyticalAccess: false,
   },
   'Workspace Owner': {
@@ -71,6 +73,104 @@ export const ROLE_PERMISSION_MATRIX: Record<RbacRole, RolePermissions> = {
     canManageWorkspaceRoles: true,
     canManageBackups: true,
     canUseAiWithConsent: true,
+    canManageOrganization: true,
+    canManageBilling: true,
+    canManageMethods: true,
+    canApproveMethods: true,
+    canManageApiKeys: true,
+    canManageCustomerOrders: true,
+    canViewBi: true,
+    canAccessPlatformAdmin: false,
+    hasAutomaticAnalyticalAccess: false,
+  },
+  'Laboratory Administrator': {
+    canViewOwnWorkspace: true,
+    canCreateEditAnalyses: true,
+    canDeleteOwnAnalyses: true,
+    canReviewApproveRuns: true,
+    canManageWorkspaceRoles: true,
+    canManageBackups: true,
+    canUseAiWithConsent: true,
+    canManageOrganization: true,
+    canManageBilling: true,
+    canManageMethods: true,
+    canApproveMethods: true,
+    canManageApiKeys: true,
+    canManageCustomerOrders: true,
+    canViewBi: true,
+    canAccessPlatformAdmin: false,
+    hasAutomaticAnalyticalAccess: false,
+  },
+  'QA Manager': {
+    canViewOwnWorkspace: true,
+    canCreateEditAnalyses: true,
+    canDeleteOwnAnalyses: false,
+    canReviewApproveRuns: true,
+    canManageWorkspaceRoles: true,
+    canManageBackups: true,
+    canUseAiWithConsent: true,
+    canManageOrganization: false,
+    canManageBilling: false,
+    canManageMethods: true,
+    canApproveMethods: true,
+    canManageApiKeys: false,
+    canManageCustomerOrders: true,
+    canViewBi: true,
+    canAccessPlatformAdmin: false,
+    hasAutomaticAnalyticalAccess: false,
+  },
+  'Laboratory Reviewer': {
+    canViewOwnWorkspace: true,
+    canCreateEditAnalyses: true,
+    canDeleteOwnAnalyses: false,
+    canReviewApproveRuns: true,
+    canManageWorkspaceRoles: false,
+    canManageBackups: false,
+    canUseAiWithConsent: true,
+    canManageOrganization: false,
+    canManageBilling: false,
+    canManageMethods: true,
+    canApproveMethods: false,
+    canManageApiKeys: false,
+    canManageCustomerOrders: true,
+    canViewBi: true,
+    canAccessPlatformAdmin: false,
+    hasAutomaticAnalyticalAccess: false,
+  },
+  'Laboratory Analyst': {
+    canViewOwnWorkspace: true,
+    canCreateEditAnalyses: true,
+    canDeleteOwnAnalyses: true,
+    canReviewApproveRuns: false,
+    canManageWorkspaceRoles: false,
+    canManageBackups: false,
+    canUseAiWithConsent: true,
+    canManageOrganization: false,
+    canManageBilling: false,
+    canManageMethods: true,
+    canApproveMethods: false,
+    canManageApiKeys: false,
+    canManageCustomerOrders: false,
+    canViewBi: false,
+    canAccessPlatformAdmin: false,
+    hasAutomaticAnalyticalAccess: false,
+  },
+  'External Customer': {
+    canViewOwnWorkspace: false,
+    canCreateEditAnalyses: false,
+    canDeleteOwnAnalyses: false,
+    canReviewApproveRuns: false,
+    canManageWorkspaceRoles: false,
+    canManageBackups: false,
+    canUseAiWithConsent: false,
+    canManageOrganization: false,
+    canManageBilling: false,
+    canManageMethods: false,
+    canApproveMethods: false,
+    canManageApiKeys: false,
+    canManageCustomerOrders: false,
+    canViewBi: false,
+    canAccessPlatformAdmin: false,
     hasAutomaticAnalyticalAccess: false,
   },
   'Platform Support Administrator': {
@@ -81,8 +181,15 @@ export const ROLE_PERMISSION_MATRIX: Record<RbacRole, RolePermissions> = {
     canManageWorkspaceRoles: false,
     canManageBackups: true,
     canUseAiWithConsent: false,
+    canManageOrganization: false,
+    canManageBilling: false,
+    canManageMethods: false,
+    canApproveMethods: false,
+    canManageApiKeys: false,
+    canManageCustomerOrders: false,
+    canViewBi: false,
+    canAccessPlatformAdmin: true,
     // CRITICAL PRIVACY RULE: Platform Support NEVER gets automatic access to private analytical content.
-    // Must present an active, user-authorized, time-limited, revocable Support Access Grant.
     hasAutomaticAnalyticalAccess: false,
   },
 };

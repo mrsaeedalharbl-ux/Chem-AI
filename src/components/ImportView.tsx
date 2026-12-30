@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { apiFetch } from '../lib/apiClient';
-import { AlertTriangle, FileSpreadsheet, Image as ImageIcon, Loader2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Image as ImageIcon, Loader2, ShieldAlert, Upload } from 'lucide-react';
 import {
   extractTraceFromTable,
   parseChromatogramExcel,
@@ -8,8 +8,59 @@ import {
   ParsedTabularPreview,
 } from '../engine/parsers';
 import { SAMPLE_LABSOLUTIONS_CSV } from '../engine/syntheticDatasets';
-import { InstrumentProfile, RawChromatogram, SampleRole } from '../engine/types';
+import {
+  DuplicateTimestampStrategy,
+  InstrumentProfile,
+  RawChromatogram,
+  SampleRole,
+} from '../engine/types';
 import { Language } from '../i18n/translations';
+
+function generateNoisyStressCsv(): string {
+  // Deterministic 15,000-point noisy chromatogram with curved baseline drift, 2 duplicate timestamps,
+  // 1 electronic spike, and 6 true analytical peaks (produces ~5,000 raw local maxima without denoising)
+  let seed = 202604;
+  const rng = () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randn = () =>
+    Math.sqrt(-2 * Math.log(Math.max(1e-12, rng()))) * Math.cos(2 * Math.PI * rng());
+
+  const peaks = [
+    { rt: 2.6, amp: 95, sig: 0.09 },
+    { rt: 5.5, amp: 175, sig: 0.11 },
+    { rt: 8.7, amp: 130, sig: 0.1 },
+    { rt: 11.8, amp: 225, sig: 0.12 },
+    { rt: 14.6, amp: 88, sig: 0.095 },
+    { rt: 17.5, amp: 155, sig: 0.13 },
+  ];
+  const n = 15000;
+  const tMax = 20;
+  const lines: string[] = [
+    'Sample Name,Noisy_15k_Stress_Chromatogram',
+    'Time (min),Intensity (pA)',
+  ];
+  for (let i = 0; i < n; i++) {
+    const t = (i * tMax) / (n - 1);
+    let y = 18 + 1.1 * t + 0.08 * t * t + 3.5 * Math.sin(t * 0.35);
+    for (const p of peaks) {
+      const z = (t - p.rt) / p.sig;
+      if (Math.abs(z) < 7) y += p.amp * Math.exp(-0.5 * z * z);
+    }
+    y += randn() * 3.1;
+    if (i === 5400) y += 260; // single-sample electronic glitch spike in baseline (RT=7.20 min)
+    lines.push(`${t.toFixed(5)},${y.toFixed(4)}`);
+    if (i === 100 || i === 5000) {
+      // Intentional duplicate timestamp to demonstrate documented deduplication strategy
+      lines.push(`${t.toFixed(5)},${(y + 1.4).toFixed(4)}`);
+    }
+  }
+  return lines.join('\n');
+}
 
 interface ImportViewProps {
   language: Language;
@@ -38,7 +89,14 @@ export const ImportView: React.FC<ImportViewProps> = ({
   const [preview, setPreview] = useState<ParsedTabularPreview | null>(null);
   const [timeCol, setTimeCol] = useState(0);
   const [signalCol, setSignalCol] = useState(1);
+  const [duplicateStrategy, setDuplicateStrategy] = useState<DuplicateTimestampStrategy>('average');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Live Data Validation preview before committing import
+  const liveExtraction = useMemo(() => {
+    if (!preview || preview.rows.length < 2) return null;
+    return extractTraceFromTable(preview.rows, timeCol, signalCol, duplicateStrategy, timeUnit);
+  }, [preview, timeCol, signalCol, duplicateStrategy, timeUnit]);
 
   // Image/PDF OCR Vision digitization state
   const [visionLoading, setVisionLoading] = useState(false);
@@ -110,6 +168,17 @@ export const ImportView: React.FC<ImportViewProps> = ({
     applyParsedPreview(parsed, 'LabSolutions_Sample');
   };
 
+  const handleLoadNoisyStressCsv = () => {
+    setErrorMsg(null);
+    const csv = generateNoisyStressCsv();
+    setPastedText(csv.slice(0, 2200) + '\n... (15,002 rows loaded in memory preview) ...');
+    const parsed = parseChromatogramText(csv, 'Noisy_15000pt_Stress.csv');
+    setSampleName('[Synthetic] High-Noise 15,000-pt Stress CSV');
+    setInstrumentId('shimadzu-gc-2030');
+    setDetectorId('fid');
+    applyParsedPreview(parsed, 'Noisy_15000pt_Stress');
+  };
+
   const handleConfirmTabularImport = () => {
     if (!preview || preview.rows.length < 5) {
       setErrorMsg(
@@ -119,7 +188,9 @@ export const ImportView: React.FC<ImportViewProps> = ({
       );
       return;
     }
-    const extracted = extractTraceFromTable(preview.rows, timeCol, signalCol);
+    const extracted =
+      liveExtraction ??
+      extractTraceFromTable(preview.rows, timeCol, signalCol, duplicateStrategy, timeUnit);
     if (extracted.times.length < 5) {
       setErrorMsg(
         language === 'ar'
@@ -148,6 +219,8 @@ export const ImportView: React.FC<ImportViewProps> = ({
       createdAt: new Date().toISOString(),
       columnLengthCm: Number.isFinite(columnLengthCm) && columnLengthCm > 0 ? columnLengthCm : inst.defaultColumnLengthCm,
       metadata: preview.metadata,
+      validationReport: extracted.validation,
+      originalRowIndices: extracted.originalRowIndices,
     };
 
     onImportChromatogram(raw);
@@ -378,17 +451,26 @@ export const ImportView: React.FC<ImportViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* File Upload & Paste Panel */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
                 {language === 'ar' ? 'رفع ملف أو لصق بيانات' : 'Upload File or Paste Data'}
               </h2>
-              <button
-                type="button"
-                onClick={handleLoadSampleLabSolutions}
-                className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-              >
-                {language === 'ar' ? 'تحميل مثال LabSolutions CSV اصطناعي' : 'Load Sample LabSolutions CSV'}
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleLoadSampleLabSolutions}
+                  className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                >
+                  {language === 'ar' ? 'مثال LabSolutions CSV' : 'Load LabSolutions CSV'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLoadNoisyStressCsv}
+                  className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
+                >
+                  {language === 'ar' ? 'اختبار CSV صاخب (15,000 نقطة)' : 'Load Noisy 15k Stress CSV'}
+                </button>
+              </div>
             </div>
 
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg p-6 text-center cursor-pointer hover:border-blue-500 transition-colors">
@@ -400,8 +482,8 @@ export const ImportView: React.FC<ImportViewProps> = ({
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 {language === 'ar'
-                  ? 'يدعم ملفات Shimadzu LabSolutions المصدّرة تلقائياً · ملفات mzML/NetCDF الثنائية تتطلب التحويل المسبق إلى CSV'
-                  : 'Auto-detects Shimadzu LabSolutions headers · Binary mzML/NetCDF requires pre-conversion to CSV/JCAMP-DX'}
+                  ? 'يدعم ملفات Shimadzu LabSolutions المصدّرة تلقائياً · لا يتم حذف القياسات الأصلية بصمت أبداً'
+                  : 'Auto-detects Shimadzu LabSolutions headers · Preserves original row indices and never silently drops duplicates'}
               </span>
               <input
                 type="file"
@@ -440,17 +522,17 @@ export const ImportView: React.FC<ImportViewProps> = ({
             )}
           </div>
 
-          {/* Column Auto-Detection & Mapping Override Panel */}
+          {/* Column Auto-Detection, Data Validation & Mapping Override Panel */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-              {language === 'ar' ? 'اكتشاف الأعمدة والمعاينة قبل الاستيراد' : 'Auto-Detected Schema & Column Mapping'}
+              {language === 'ar' ? 'اكتشاف الأعمدة وفحص جودة البيانات قبل الاستيراد' : 'Auto-Detected Schema, Validation & Column Mapping'}
             </h2>
 
             {!preview ? (
               <div className="text-xs text-slate-500 dark:text-slate-400 py-14 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
                 {language === 'ar'
-                  ? 'قم برفع ملف أو تحميل مثال LabSolutions لعرض الأعمدة المكتشفة وتصحيح التعيين عند الحاجة.'
-                  : 'Upload a file or click "Load Sample LabSolutions CSV" to inspect detected columns and preview rows.'}
+                  ? 'قم برفع ملف أو تحميل مثال CSV لعرض الأعمدة المكتشفة وتقرير التحقق من جودة البيانات.'
+                  : 'Upload a file or click "Load LabSolutions CSV" / "Load Noisy 15k Stress CSV" to inspect columns and data validation diagnostics.'}
               </div>
             ) : (
               <>
@@ -460,7 +542,16 @@ export const ImportView: React.FC<ImportViewProps> = ({
                     <strong className="text-slate-900 dark:text-slate-100">{preview.detectedFormat}</strong>
                   </span>
                   <span>·</span>
-                  <span className="font-mono tabular-nums">{preview.rows.length} rows</span>
+                  <span className="font-mono tabular-nums">{preview.rows.length.toLocaleString()} rows</span>
+                  {liveExtraction && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {liveExtraction.validation.validPointCount.toLocaleString()} valid pts (
+                        {liveExtraction.validation.samplingRateHzEstimate.toFixed(2)} Hz)
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 {Object.keys(preview.metadata).length > 0 && (
@@ -476,7 +567,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   <div>
                     <label htmlFor="map-time-col" className="block text-xs text-slate-500 mb-1">
                       {language === 'ar' ? 'عمود الزمن (X)' : 'Time Column (X)'}
@@ -537,7 +628,85 @@ export const ImportView: React.FC<ImportViewProps> = ({
                       className="w-full px-2 py-1.5 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded"
                     />
                   </div>
+                  <div>
+                    <label htmlFor="map-dup-strategy" className="block text-xs text-slate-500 mb-1">
+                      {language === 'ar' ? 'الأزمنة المكررة' : 'Duplicate Times'}
+                    </label>
+                    <select
+                      id="map-dup-strategy"
+                      value={duplicateStrategy}
+                      onChange={(e) => setDuplicateStrategy(e.target.value as DuplicateTimestampStrategy)}
+                      className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded"
+                    >
+                      <option value="average">{language === 'ar' ? 'المتوسط الحسابي' : 'Average (mean)'}</option>
+                      <option value="median">{language === 'ar' ? 'الوسيط' : 'Median'}</option>
+                      <option value="keep-first">{language === 'ar' ? 'الأول فقط' : 'Keep First'}</option>
+                      <option value="keep-last">{language === 'ar' ? 'الأخير فقط' : 'Keep Last'}</option>
+                    </select>
+                  </div>
                 </div>
+
+                {/* Live Data Validation Diagnostics Card */}
+                {liveExtraction && (
+                  <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        {liveExtraction.validation.issues.length === 0 ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                        )}
+                        {language === 'ar' ? 'تقرير التحقق من سلامة البيانات' : 'Data Validation Diagnostics'}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        Δt med={liveExtraction.validation.medianDt.toFixed(5)} {timeUnit} · CV=
+                        {liveExtraction.validation.samplingCvPercent.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums text-[11px]">
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-1">
+                        <span className="text-slate-500">NaN/Inf:</span>{' '}
+                        <strong>
+                          {liveExtraction.validation.nanCount + liveExtraction.validation.infinityCount}
+                        </strong>
+                      </div>
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-1">
+                        <span className="text-slate-500">Dup Times:</span>{' '}
+                        <strong>{liveExtraction.validation.duplicateTimestampCount}</strong>
+                      </div>
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-1">
+                        <span className="text-slate-500">Monotonic:</span>{' '}
+                        <strong>{liveExtraction.validation.isMonotonicOriginal ? 'Yes' : 'Sorted'}</strong>
+                      </div>
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-1">
+                        <span className="text-slate-500">Neg / Sat:</span>{' '}
+                        <strong>
+                          {liveExtraction.validation.negativeSignalCount} /{' '}
+                          {liveExtraction.validation.saturationPlateauPoints}
+                        </strong>
+                      </div>
+                    </div>
+                    {liveExtraction.validation.issues.length > 0 && (
+                      <ul className="space-y-1 pt-1 text-[11px]">
+                        {liveExtraction.validation.issues.map((iss, idx) => (
+                          <li
+                            key={idx}
+                            className={`flex items-start gap-1.5 ${
+                              iss.severity === 'critical'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : iss.severity === 'warning'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            <span>•</span>
+                            <span>{language === 'ar' ? iss.messageAr : iss.messageEn}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 {/* Preview Table */}
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded">

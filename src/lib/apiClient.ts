@@ -9,6 +9,8 @@ import { auth } from './firebase';
  */
 
 let memorySessionToken: string | null = null;
+let activeOrganizationHeader: string | null = null;
+let activeWorkspaceHeader: string | null = null;
 
 export function setMemorySessionToken(token: string | null): void {
   memorySessionToken = token;
@@ -16,6 +18,13 @@ export function setMemorySessionToken(token: string | null): void {
 
 export function clearMemorySessionToken(): void {
   memorySessionToken = null;
+  activeOrganizationHeader = null;
+  activeWorkspaceHeader = null;
+}
+
+export function setActiveTenantHeaders(orgId: string | null, workspaceId: string | null): void {
+  activeOrganizationHeader = orgId;
+  activeWorkspaceHeader = workspaceId;
 }
 
 export function hasMemorySessionToken(): boolean {
@@ -40,6 +49,13 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     }
   }
 
+  if (activeOrganizationHeader && !headers.has('X-Organization-Id')) {
+    headers.set('X-Organization-Id', activeOrganizationHeader);
+  }
+  if (activeWorkspaceHeader && !headers.has('X-Workspace-Id')) {
+    headers.set('X-Workspace-Id', activeWorkspaceHeader);
+  }
+
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -56,11 +72,13 @@ export interface AuthUserProfile {
   email: string;
   displayName: string;
   role: string;
-  authMethod?: 'firebase' | 'password';
+  authMethod?: 'firebase' | 'password' | 'api_key';
   emailVerified: boolean;
   mfaEnabled: boolean;
   retentionDays?: number;
   deletionPolicy?: 'hard-delete' | 'anonymize-audit';
+  organizationId?: string;
+  organizationName?: string;
   workspaceId: string;
   workspaceName?: string;
   permissions: {
@@ -69,6 +87,14 @@ export interface AuthUserProfile {
     canDeleteOwnAnalyses: boolean;
     canReviewApproveRuns: boolean;
     canManageWorkspaceRoles: boolean;
+    canManageOrganization?: boolean;
+    canManageBilling?: boolean;
+    canManageMethods?: boolean;
+    canApproveMethods?: boolean;
+    canManageApiKeys?: boolean;
+    canManageCustomerOrders?: boolean;
+    canViewBi?: boolean;
+    canAccessPlatformAdmin?: boolean;
     canManageBackups: boolean;
     canUseAiWithConsent: boolean;
     hasAutomaticAnalyticalAccess: boolean;

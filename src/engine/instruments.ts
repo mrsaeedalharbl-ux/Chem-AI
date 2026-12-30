@@ -137,20 +137,33 @@ export const BUILT_IN_INSTRUMENTS: InstrumentProfile[] = [
 ];
 
 export const DEFAULT_PROCESSING_PARAMS: ProcessingParams = {
+  profileId: 'balanced',
+  noiseMethod: 'auto-robust',
   smoothingMethod: 'savitzky-golay',
   smoothingWindow: 7,
   sgPolynomialOrder: 2,
+  smoothingStrength: 1.0,
   baselineMethod: 'als',
   alsLambda: 1e6,
   alsP: 0.001,
   polyDegree: 3,
+  adaptiveBaselineWindow: 0.14,
   driftCorrection: false,
   normalization: 'none',
-  snrThreshold: 5,
-  minPeakHeightPercent: 2.0,
-  minPeakProminencePercent: 1.5,
+  thresholdMode: 'hybrid',
+  snrThreshold: 6,
+  minPeakHeightPercent: 1.5,
+  minPeakHeightAbs: 0,
+  minPeakProminencePercent: 1.2,
+  minPeakProminenceAbs: 0,
   minPeakWidth: 0.04,
+  maxPeakWidth: null,
+  minPeakDistance: 0.05,
+  useDerivativeDetection: false,
+  classificationSensitivity: 'balanced',
   integrationMethod: 'automatic',
+  restoredCandidateIds: [],
+  rejectedPeakIds: [],
 };
 
 export function findInstrument(

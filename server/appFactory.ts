@@ -62,6 +62,9 @@ import {
   verifyTotpCode,
   writePrivateFileBuffer,
 } from './securityCore.ts';
+import { createV5OrgBillingRouter } from './v5OrgBillingRouter.ts';
+import { createV5WorkflowsBiRouter } from './v5WorkflowsBiRouter.ts';
+import { dispatchOrgWebhookEvent } from './webhookDispatcher.ts';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env['GEMINI_API_KEY'];
@@ -339,10 +342,10 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
         .returning();
 
       const userRow = inserted[0];
-      const workspaceId = await ensureUserWorkspaceAndConsent(
+      const tenant = await ensureUserWorkspaceAndConsent(
         userRow.id,
         userRow.displayName,
-        'Workspace Owner'
+        'Organization Owner'
       );
 
       const { rawToken, sessionId, expiresAt } = await createPasswordSession(userRow.id, req, true);
@@ -351,8 +354,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
       await appendAuditLog({
         actorUserId: userRow.id,
         actorEmail: userRow.email,
-        actorRole: userRow.role,
-        workspaceId,
+        actorRole: tenant.effectiveRole,
+        workspaceId: tenant.workspaceId,
         action: 'USER_REGISTERED',
         resourceType: 'user',
         resourceId: String(userRow.id),
@@ -370,11 +373,13 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           id: userRow.id,
           email: userRow.email,
           displayName: userRow.displayName,
-          role: userRow.role,
+          role: tenant.effectiveRole,
           emailVerified: userRow.emailVerified,
           mfaEnabled: userRow.mfaEnabled,
-          workspaceId,
-          permissions: getPermissionsForRole(userRow.role),
+          organizationId: tenant.organizationId,
+          organizationName: tenant.organizationName,
+          workspaceId: tenant.workspaceId,
+          permissions: getPermissionsForRole(tenant.effectiveRole),
         },
         // Non-production helper so verification can be tested without external SMTP
         ...(isProd ? {} : { verificationTokenPreview: verificationToken }),
@@ -470,15 +475,15 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
       }
 
       const role = (userRow.role as RbacRole) || 'Laboratory Analyst';
-      const workspaceId = await ensureUserWorkspaceAndConsent(userRow.id, userRow.displayName, role);
+      const tenant = await ensureUserWorkspaceAndConsent(userRow.id, userRow.displayName, role);
       const { rawToken, sessionId, expiresAt } = await createPasswordSession(userRow.id, req, true);
       setSessionCookie(res, rawToken, req);
 
       await appendAuditLog({
         actorUserId: userRow.id,
         actorEmail: userRow.email,
-        actorRole: role,
-        workspaceId,
+        actorRole: tenant.effectiveRole,
+        workspaceId: tenant.workspaceId,
         action: 'USER_LOGIN',
         resourceType: 'auth_session',
         resourceId: sessionId,
@@ -495,11 +500,13 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           id: userRow.id,
           email: userRow.email,
           displayName: userRow.displayName,
-          role,
+          role: tenant.effectiveRole,
           emailVerified: userRow.emailVerified,
           mfaEnabled: userRow.mfaEnabled,
-          workspaceId,
-          permissions: getPermissionsForRole(role),
+          organizationId: tenant.organizationId,
+          organizationName: tenant.organizationName,
+          workspaceId: tenant.workspaceId,
+          permissions: getPermissionsForRole(tenant.effectiveRole),
         },
       });
     } catch (err) {
@@ -643,6 +650,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           mfaEnabled: auth.mfaEnabled,
           retentionDays: userRow?.retentionDays ?? 365,
           deletionPolicy: userRow?.deletionPolicy ?? 'hard-delete',
+          organizationId: auth.organizationId,
+          organizationName: auth.organizationName,
           workspaceId: auth.workspaceId,
           workspaceName: wsRow?.name ?? 'Private Lab Workspace',
           permissions: auth.permissions,
@@ -690,6 +699,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           mfaEnabled: auth.mfaEnabled,
           retentionDays: userRow?.retentionDays ?? 365,
           deletionPolicy: userRow?.deletionPolicy ?? 'hard-delete',
+          organizationId: auth.organizationId,
+          organizationName: auth.organizationName,
           workspaceId: auth.workspaceId,
           workspaceName: wsRow?.name ?? 'Private Lab Workspace',
           permissions: auth.permissions,
@@ -1423,6 +1434,15 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           res.status(403).json({ error: 'Access denied: cannot modify another user’s analysis.' });
           return;
         }
+        // Part 5 Scientific Governance: Approved results are immutable without a new documented version
+        if (existing.length > 0 && existing[0].isLocked) {
+          res.status(409).json({
+            error:
+              'Approved analysis is locked and cannot be overwritten directly. Create a new documented version via Scientific Review & Approval.',
+            code: 'APPROVED_RESULT_LOCKED',
+          });
+          return;
+        }
 
         const name = String(record.name || record.raw?.name || 'Untitled Analysis').slice(0, 160);
         const sampleId = String(record.sampleId || record.raw?.sampleId || record.raw?.name || '').slice(0, 120);
@@ -1436,6 +1456,7 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
               name,
               sampleId,
               technique,
+              organizationId: auth.organizationId,
               payloadJson: record,
               updatedAt: now,
             })
@@ -1445,14 +1466,22 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
             id: safeId,
             ownerUserId: auth.userId,
             workspaceId: auth.workspaceId,
+            organizationId: auth.organizationId,
             name,
             sampleId,
             technique,
             dataClassification: record.raw?.isSynthetic ? 'processed' : 'raw',
             reviewStatus: 'draft',
+            currentVersion: 1,
+            isLocked: false,
             payloadJson: record,
             createdAt: now,
             updatedAt: now,
+          });
+          await dispatchOrgWebhookEvent(auth.organizationId, 'analysis.completed', {
+            analysisId: safeId,
+            sampleId,
+            technique,
           });
         }
 
@@ -1499,6 +1528,14 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
           ipAddress: getClientIp(req),
         });
         res.status(403).json({ error: 'Access denied: cannot modify another user’s sample or analysis.' });
+        return;
+      }
+      if (existing[0].isLocked) {
+        res.status(409).json({
+          error:
+            'Approved analysis is locked and immutable. Create a new version with a documented change reason instead.',
+          code: 'APPROVED_RESULT_LOCKED',
+        });
         return;
       }
 
@@ -2796,6 +2833,13 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
       res.status(500).json({ error: 'Failed to load audit logs.' });
     }
   });
+
+  // =========================================================================
+  // CHROMAI 5.0 — COMMERCIAL SAAS ROUTERS (ORGS, BILLING, PORTAL, REVIEWS,
+  // METHOD LIBRARY, LAB BI, API/WEBHOOKS, ONBOARDING, PLATFORM ADMIN)
+  // =========================================================================
+  router.use(createV5OrgBillingRouter());
+  router.use(createV5WorkflowsBiRouter());
 
   return router;
 }

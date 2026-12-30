@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Crosshair,
   Download,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -11,7 +12,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { Peak, ProcessedChromatogram } from '../engine/types';
+import { Peak, PeakCandidate, ProcessedChromatogram } from '../engine/types';
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import {
   exportPlottedDataAsCsv,
@@ -33,6 +34,7 @@ interface ChromatogramChartProps {
   language: Language;
   selectedPeakId: string | null;
   onSelectPeak?: (peakId: string | null) => void;
+  onSelectCandidate?: (candidate: PeakCandidate) => void;
   onManualBoundsChange?: (peakId: string, startTime: number, endTime: number) => void;
   onNotify?: (variant: 'success' | 'error' | 'info', title: string, message?: string) => void;
   showManualHandles?: boolean;
@@ -49,18 +51,52 @@ export function getSeriesColor(index: number): string {
   return TRACE_COLORS[index % TRACE_COLORS.length];
 }
 
-function downsampleIndices(len: number, startIdx: number, endIdx: number, maxPts: number): number[] {
+/**
+ * Min–Max Envelope Downsampling: preserves every sharp narrow peak and deep valley
+ * across 100k–1M point chromatograms while bounding rendered SVG vertices to <= 2 * maxBuckets.
+ */
+function downsampleEnvelopeIndices(
+  values: readonly number[],
+  startIdx: number,
+  endIdx: number,
+  maxBuckets: number
+): number[] {
   const count = endIdx - startIdx + 1;
-  if (count <= maxPts) {
+  if (count <= maxBuckets * 2) {
     const out: number[] = [];
     for (let i = startIdx; i <= endIdx; i++) out.push(i);
     return out;
   }
-  const step = count / maxPts;
-  const out: number[] = [];
-  for (let i = 0; i < maxPts; i++) {
-    const idx = Math.min(endIdx, Math.floor(startIdx + i * step));
-    if (out.length === 0 || out[out.length - 1] !== idx) out.push(idx);
+  const bucketSize = count / maxBuckets;
+  const out: number[] = [startIdx];
+  for (let b = 0; b < maxBuckets; b++) {
+    const bStart = Math.floor(startIdx + b * bucketSize);
+    const bEnd = Math.min(endIdx, Math.floor(startIdx + (b + 1) * bucketSize) - 1);
+    if (bEnd < bStart) continue;
+    let minIdx = bStart;
+    let maxIdx = bStart;
+    let minV = values[bStart];
+    let maxV = values[bStart];
+    for (let i = bStart + 1; i <= bEnd; i++) {
+      const v = values[i];
+      if (v < minV) {
+        minV = v;
+        minIdx = i;
+      }
+      if (v > maxV) {
+        maxV = v;
+        maxIdx = i;
+      }
+    }
+    if (minIdx < maxIdx) {
+      if (out[out.length - 1] !== minIdx) out.push(minIdx);
+      if (out[out.length - 1] !== maxIdx) out.push(maxIdx);
+    } else if (maxIdx < minIdx) {
+      if (out[out.length - 1] !== maxIdx) out.push(maxIdx);
+      if (out[out.length - 1] !== minIdx) out.push(minIdx);
+    } else if (out[out.length - 1] !== minIdx) {
+      out.push(minIdx);
+    }
   }
   if (out[out.length - 1] !== endIdx) out.push(endIdx);
   return out;
@@ -84,6 +120,7 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
   language,
   selectedPeakId,
   onSelectPeak,
+  onSelectCandidate,
   onManualBoundsChange,
   onNotify,
   showManualHandles = false,
@@ -97,11 +134,15 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const [showRaw, setShowRaw] = useState(false);
+  const [showSmoothed, setShowSmoothed] = useState(false);
   const [showProcessed, setShowProcessed] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [showAreaAnnotations, setShowAreaAnnotations] = useState(false);
   const [showIntegration, setShowIntegration] = useState(true);
+  const [showRejectedCandidates, setShowRejectedCandidates] = useState(false);
+  const [highlightOverlap, setHighlightOverlap] = useState(true);
+  const [hoveredCandidate, setHoveredCandidate] = useState<PeakCandidate | null>(null);
   const [interactionMode, setInteractionMode] = useState<'zoom' | 'pan'>('zoom');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hiddenOverlayIds, setHiddenOverlayIds] = useState<Record<string, boolean>>({});
@@ -165,10 +206,11 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
         if (v > yMax) yMax = v;
       }
     };
-    if (showProcessed || (!showRaw && !showBaseline)) consider(processed.corrected);
+    if (showProcessed || (!showRaw && !showSmoothed && !showBaseline)) consider(processed.corrected);
     if (previewProcessed) consider(previewProcessed.corrected);
     if (showRaw) consider(processed.raw.signals);
-    if (showBaseline && showRaw) consider(processed.baseline);
+    if (showSmoothed) consider(processed.smoothed);
+    if (showBaseline && (showRaw || showSmoothed)) consider(processed.baseline);
 
     if (!Number.isFinite(yMin)) {
       yMin = 0;
@@ -185,6 +227,7 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
     processed,
     previewProcessed,
     showRaw,
+    showSmoothed,
     showProcessed,
     showBaseline,
     isOverlayMode,
@@ -194,10 +237,10 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
 
   const [viewBox, setViewBox] = useState<{ xMin: number; xMax: number; yMin: number; yMax: number } | null>(null);
 
-  // Reset zoom when switching dataset
+  // Reset zoom when switching dataset or raw/smoothed scale
   const datasetKey = isOverlayMode
     ? overlaySeries?.map((s) => s.id).join(',')
-    : `${processed.raw.id}:${showRaw}`;
+    : `${processed.raw.id}:${showRaw}:${showSmoothed}`;
   const lastDatasetKeyRef = useRef(datasetKey);
   if (lastDatasetKeyRef.current !== datasetKey) {
     lastDatasetKeyRef.current = datasetKey;
@@ -260,11 +303,24 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
   const buildPath = (times: readonly number[], values: readonly number[], yOffset = 0): string => {
     const n = times.length;
     if (n === 0) return '';
-    let sIdx = 0;
-    let eIdx = n - 1;
-    while (sIdx < n - 1 && times[sIdx + 1] < activeBounds.xMin) sIdx++;
-    while (eIdx > sIdx && times[eIdx - 1] > activeBounds.xMax) eIdx--;
-    const indices = downsampleIndices(n, sIdx, eIdx, 900);
+    // Binary search visible window for instant O(log N) zoom/pan even on 1M-point runs
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < activeBounds.xMin) lo = mid + 1;
+      else hi = mid;
+    }
+    const sIdx = Math.max(0, lo - 1);
+    lo = sIdx;
+    hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (times[mid] > activeBounds.xMax) hi = mid - 1;
+      else lo = mid;
+    }
+    const eIdx = Math.min(n - 1, lo + 1);
+    const indices = downsampleEnvelopeIndices(values, sIdx, eIdx, 600);
     let d = '';
     for (let k = 0; k < indices.length; k++) {
       const i = indices[k];
@@ -279,6 +335,12 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
     () => (isOverlayMode ? '' : buildPath(processed.raw.times, processed.corrected)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [processed, activeBounds, isOverlayMode]
+  );
+
+  const smoothedPath = useMemo(
+    () => (isOverlayMode || !showSmoothed ? '' : buildPath(processed.raw.times, processed.smoothed)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [processed, activeBounds, showSmoothed, isOverlayMode]
   );
 
   const previewPath = useMemo(
@@ -298,13 +360,13 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
 
   const baselinePath = useMemo(() => {
     if (isOverlayMode || !showBaseline) return '';
-    if (showRaw) {
+    if (showRaw || showSmoothed) {
       return buildPath(processed.raw.times, processed.baseline);
     }
     const y0 = yScale(0).toFixed(1);
     return `M${margin.left},${y0}L${margin.left + plotW},${y0}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processed, activeBounds, showBaseline, showRaw, isOverlayMode]);
+  }, [processed, activeBounds, showBaseline, showRaw, showSmoothed, isOverlayMode]);
 
   const peakPolygons = useMemo(() => {
     if (isOverlayMode || !showIntegration || !showProcessed) return [];
@@ -319,7 +381,7 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
       const yBaseEnd = yScale(peak.baselineEndY);
 
       pts.push(`${xStart.toFixed(1)},${yBaseStart.toFixed(1)}`);
-      const indices = downsampleIndices(times.length, peak.startIndex, peak.endIndex, 120);
+      const indices = downsampleEnvelopeIndices(y, peak.startIndex, peak.endIndex, 70);
       for (const idx of indices) {
         pts.push(`${xScale(times[idx]).toFixed(1)},${yScale(y[idx]).toFixed(1)}`);
       }
@@ -333,6 +395,21 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processed, activeBounds, showIntegration, showProcessed, isOverlayMode]);
+
+  const nonAcceptedVisibleCandidates = useMemo(() => {
+    if (isOverlayMode || !showRejectedCandidates) return [];
+    const pool = [...(processed.uncertainCandidates ?? []), ...(processed.rejectedCandidates ?? [])];
+    return pool
+      .filter((c) => c.retentionTime >= activeBounds.xMin && c.retentionTime <= activeBounds.xMax)
+      .slice(0, 80);
+  }, [
+    isOverlayMode,
+    showRejectedCandidates,
+    processed.uncertainCandidates,
+    processed.rejectedCandidates,
+    activeBounds.xMin,
+    activeBounds.xMax,
+  ]);
 
   const getSvgCoords = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -608,6 +685,35 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
 
   const selectedPeak = processed.peaks.find((p) => p.id === selectedPeakId) ?? null;
 
+  const handleZoomToSelectedPeak = () => {
+    if (!selectedPeak) return;
+    const width = Math.max(selectedPeak.endTime - selectedPeak.startTime, 0.08);
+    const pad = Math.max(width * 0.85, 0.12);
+    const xMin = Math.max(fullBounds.xMin, selectedPeak.startTime - pad);
+    const xMax = Math.min(fullBounds.xMax, selectedPeak.endTime + pad);
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    const times = processed.raw.times;
+    const arr = showRaw ? processed.raw.signals : showSmoothed ? processed.smoothed : processed.corrected;
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] >= xMin && times[i] <= xMax) {
+        if (arr[i] < yMin) yMin = arr[i];
+        if (arr[i] > yMax) yMax = arr[i];
+      }
+    }
+    if (!Number.isFinite(yMin)) {
+      yMin = fullBounds.yMin;
+      yMax = fullBounds.yMax;
+    }
+    const ySpan = Math.max(yMax - yMin, 1);
+    setViewBox({
+      xMin,
+      xMax,
+      yMin: yMin - ySpan * 0.12,
+      yMax: yMax + ySpan * 0.2,
+    });
+  };
+
   // Floating tooltip position inside container percentage
   const tooltipLeftPct = cursor ? Math.min(Math.max((cursor.xPx / svgWidth) * 100, 12), 72) : 0;
   const tooltipTopPct = cursor ? Math.min(Math.max((cursor.yPx / svgHeight) * 100 - 16, 4), 56) : 0;
@@ -648,6 +754,17 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowSmoothed((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                    showSmoothed
+                      ? 'bg-cyan-700 text-white border-cyan-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {language === 'ar' ? 'المُنعّم' : 'Smoothed'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowBaseline((v) => !v)}
                   className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
                     showBaseline
@@ -667,6 +784,30 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
                   }`}
                 >
                   {t.viewer.showIntegration}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRejectedCandidates((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                    showRejectedCandidates
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {language === 'ar'
+                    ? `مرفوض/غير مؤكد (${(processed.totalRejectedCount ?? 0) + (processed.totalUncertainCount ?? 0)})`
+                    : `Rejected (${(processed.totalRejectedCount ?? 0) + (processed.totalUncertainCount ?? 0)})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHighlightOverlap((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                    highlightOverlap
+                      ? 'bg-amber-700/90 text-white border-amber-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {language === 'ar' ? 'تداخل' : 'Overlap'}
                 </button>
                 <button
                   type="button"
@@ -769,6 +910,18 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
               <Scan className="w-3 h-3" />
               {t.actions.autoscale}
             </button>
+            {!isOverlayMode && selectedPeak && (
+              <button
+                type="button"
+                onClick={handleZoomToSelectedPeak}
+                title={language === 'ar' ? 'تكبير القمة المحددة' : 'Zoom to Selected Peak'}
+                aria-label="Zoom to Selected Peak"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border bg-white dark:bg-slate-800 text-[11px] font-medium text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap shrink-0"
+              >
+                <Crosshair className="w-3 h-3" />
+                {selectedPeak.id}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setViewBox(null)}
@@ -949,8 +1102,8 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
               const isSelected = peak.id === selectedPeakId;
               const fillClass = isSelected
                 ? 'fill-blue-500/30 dark:fill-blue-400/30'
-                : peak.isOverlapping
-                ? 'fill-amber-500/20 dark:fill-amber-400/20'
+                : highlightOverlap && peak.isOverlapping
+                ? 'fill-amber-500/25 dark:fill-amber-400/25'
                 : 'fill-emerald-500/18 dark:fill-emerald-400/18';
 
               return (
@@ -1034,6 +1187,17 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
               />
             )}
 
+            {/* Smoothed Pre-Baseline Signal */}
+            {!isOverlayMode && showSmoothed && smoothedPath && (
+              <path
+                d={smoothedPath}
+                fill="none"
+                stroke="#0891b2"
+                strokeWidth={1.5}
+                strokeLinejoin="round"
+              />
+            )}
+
             {/* Baseline Curve */}
             {!isOverlayMode && showBaseline && baselinePath && (
               <path
@@ -1055,6 +1219,37 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
                 strokeLinejoin="round"
               />
             )}
+
+            {/* Rejected & Uncertain Candidate Markers */}
+            {!isOverlayMode &&
+              showRejectedCandidates &&
+              nonAcceptedVisibleCandidates.map((cand) => {
+                const cx = xScale(cand.retentionTime);
+                const cy = yScale(processed.corrected[cand.apexIndex] ?? cand.height);
+                const isUncertain = cand.status === 'uncertain';
+                return (
+                  <g
+                    key={cand.id}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredCandidate(cand)}
+                    onMouseLeave={() => setHoveredCandidate(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCandidate?.(cand);
+                    }}
+                  >
+                    <polygon
+                      points={`${cx},${cy - 5} ${cx + 4.5},${cy} ${cx},${cy + 5} ${cx - 4.5},${cy}`}
+                      className={
+                        isUncertain
+                          ? 'fill-amber-500/85 stroke-white dark:stroke-slate-900'
+                          : 'fill-rose-500/80 stroke-white dark:stroke-slate-900'
+                      }
+                      strokeWidth={1.1}
+                    />
+                  </g>
+                );
+              })}
 
             {/* Staged Before/After Preview Trace */}
             {!isOverlayMode && previewPath && (
@@ -1291,7 +1486,19 @@ export const ChromatogramChart: React.FC<ChromatogramChartProps> = ({
                 <div className="text-amber-300">Base: {cursor.baselineY.toFixed(2)}</div>
                 {cursor.hoveredPeak && (
                   <div className="pt-1 mt-1 border-t border-slate-700 text-emerald-300">
-                    {cursor.hoveredPeak.id} · Area {cursor.hoveredPeak.area.toFixed(2)} ({cursor.hoveredPeak.areaPercent.toFixed(1)}%)
+                    {cursor.hoveredPeak.id} · {cursor.hoveredPeak.classification ?? 'confirmed'} · Area{' '}
+                    {cursor.hoveredPeak.area.toFixed(2)} ({cursor.hoveredPeak.areaPercent.toFixed(1)}%)
+                  </div>
+                )}
+                {hoveredCandidate && (
+                  <div className="pt-1 mt-1 border-t border-slate-700 text-rose-300 max-w-[230px] whitespace-normal">
+                    <div>
+                      [{hoveredCandidate.status.toUpperCase()} · {hoveredCandidate.classification}] RT{' '}
+                      {hoveredCandidate.retentionTime.toFixed(3)} · SNR {hoveredCandidate.snr.toFixed(1)}
+                    </div>
+                    <div className="text-[10px] text-slate-300 mt-0.5">
+                      {hoveredCandidate.reasons[0] ?? 'Filtered by detection thresholds'}
+                    </div>
                   </div>
                 )}
               </div>

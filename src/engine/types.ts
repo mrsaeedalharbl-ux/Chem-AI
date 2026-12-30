@@ -2,9 +2,40 @@ export type TechniqueCode = 'GC' | 'HPLC' | 'IC' | 'CE' | string;
 
 export type SampleRole = 'blank' | 'standard' | 'sample' | 'qc';
 
-export type SmoothingMethod = 'none' | 'moving-average' | 'savitzky-golay';
+export type SmoothingMethod =
+  | 'none'
+  | 'moving-average'
+  | 'savitzky-golay'
+  | 'median'
+  | 'gaussian';
 
-export type BaselineMethod = 'none' | 'als' | 'polynomial' | 'linear-drift';
+export type BaselineMethod =
+  | 'none'
+  | 'als'
+  | 'polynomial'
+  | 'linear-drift'
+  | 'adaptive-local';
+
+export type NoiseEstimationMethod =
+  | 'auto-robust'
+  | 'mad-diff'
+  | 'peak-free-mad'
+  | 'windowed-mad';
+
+export type DuplicateTimestampStrategy = 'average' | 'keep-first' | 'keep-last' | 'median';
+
+export type ProcessingProfileId = 'sensitive' | 'balanced' | 'strict' | 'custom';
+
+export type ThresholdMode = 'relative' | 'absolute' | 'hybrid';
+
+export type PeakClassification =
+  | 'confirmed'
+  | 'low-snr'
+  | 'noise'
+  | 'shoulder'
+  | 'overlapping'
+  | 'saturated'
+  | 'uncertain';
 
 export type NormalizationMethod = 'none' | 'minmax' | 'zscore' | 'area';
 
@@ -47,6 +78,60 @@ export interface AuditEntry {
   parameters?: Record<string, string | number | boolean>;
 }
 
+export interface DataValidationIssue {
+  code:
+    | 'NAN_VALUES'
+    | 'INFINITY_VALUES'
+    | 'DUPLICATE_TIMESTAMPS'
+    | 'NON_MONOTONIC_TIME'
+    | 'IRREGULAR_SAMPLING'
+    | 'NEGATIVE_SIGNALS'
+    | 'DETECTOR_SATURATION_RAW'
+    | 'SPARSE_DATA';
+  severity: 'info' | 'warning' | 'critical';
+  messageEn: string;
+  messageAr: string;
+  count?: number;
+}
+
+export interface DataValidationReport {
+  originalRowCount: number;
+  validPointCount: number;
+  nanCount: number;
+  infinityCount: number;
+  nonNumericCount: number;
+  duplicateTimestampCount: number;
+  duplicateStrategy: DuplicateTimestampStrategy;
+  isMonotonicOriginal: boolean;
+  wasSortedByTime: boolean;
+  irregularSamplingDetected: boolean;
+  medianDt: number;
+  minDt: number;
+  maxDt: number;
+  samplingRateHzEstimate: number;
+  samplingCvPercent: number;
+  negativeSignalCount: number;
+  minSignal: number;
+  maxSignal: number;
+  saturationPlateauPoints: number;
+  originalRowIndices?: number[];
+  issues: DataValidationIssue[];
+}
+
+export interface NoiseAnalysisReport {
+  methodUsed: NoiseEstimationMethod;
+  noiseRms: number;
+  rawNoiseMad: number;
+  diffNoiseMad: number;
+  windowedBaselineNoise: number;
+  peakFreeRegionFraction: number;
+  peakFreeWindowCount: number;
+  totalWindowCount: number;
+  peaksDominateSignal: boolean;
+  estimatedBaselineDriftPercent: number;
+  notes: string;
+}
+
 export interface RawChromatogram {
   id: string;
   name: string;
@@ -66,23 +151,38 @@ export interface RawChromatogram {
   columnLengthCm: number;
   voidTime?: number;
   metadata?: Record<string, string>;
+  validationReport?: DataValidationReport;
+  originalRowIndices?: readonly number[];
 }
 
 export interface ProcessingParams {
+  profileId?: ProcessingProfileId;
+  noiseMethod?: NoiseEstimationMethod;
   smoothingMethod: SmoothingMethod;
   smoothingWindow: number;
   sgPolynomialOrder: 2 | 3;
+  smoothingStrength?: number;
   baselineMethod: BaselineMethod;
   alsLambda: number;
   alsP: number;
   polyDegree: number;
+  adaptiveBaselineWindow?: number;
   driftCorrection: boolean;
   normalization: NormalizationMethod;
+  thresholdMode?: ThresholdMode;
   snrThreshold: number;
   minPeakHeightPercent: number;
+  minPeakHeightAbs?: number;
   minPeakProminencePercent: number;
+  minPeakProminenceAbs?: number;
   minPeakWidth: number;
+  maxPeakWidth?: number | null;
+  minPeakDistance?: number;
+  useDerivativeDetection?: boolean;
+  classificationSensitivity?: 'sensitive' | 'balanced' | 'strict';
   integrationMethod: IntegrationMethod;
+  restoredCandidateIds?: string[];
+  rejectedPeakIds?: string[];
 }
 
 export interface ManualPeakOverride {
@@ -100,7 +200,13 @@ export type PeakFlag =
   | 'low_snr'
   | 'saturated'
   | 'manual'
-  | 'skimmed';
+  | 'skimmed'
+  | 'shoulder'
+  | 'uncertain'
+  | 'restored'
+  | 'broad_peak'
+  | 'narrow_peak'
+  | 'estimated_overlap';
 
 export interface Peak {
   id: string;
@@ -110,6 +216,8 @@ export interface Peak {
   area: number;
   areaPercent: number;
   height: number;
+  baselineHeight?: number;
+  prominence?: number;
   startTime: number;
   endTime: number;
   startIndex: number;
@@ -132,7 +240,59 @@ export interface Peak {
   overlapGroup: number | null;
   isManual: boolean;
   isSaturated: boolean;
+  classification?: PeakClassification;
+  confidenceScore?: number;
+  candidateId?: string;
+  deconvolutionEstimated?: boolean;
   flags: PeakFlag[];
+}
+
+export interface PeakCandidate {
+  id: string;
+  apexIndex: number;
+  retentionTime: number;
+  startIndex: number;
+  endIndex: number;
+  startTime: number;
+  endTime: number;
+  height: number;
+  baselineHeight: number;
+  area: number;
+  width: number;
+  fwhm: number;
+  prominence: number;
+  snr: number;
+  classification: PeakClassification;
+  status: 'accepted' | 'rejected' | 'uncertain';
+  reasons: string[];
+  qualityFlags: PeakFlag[];
+  confidenceScore: number;
+  acceptedPeakId?: string | null;
+  restoredByUser?: boolean;
+}
+
+export interface ProcessingRunAudit {
+  id: string;
+  version: number;
+  originalFileId: string;
+  sampleName: string;
+  timestamp: string;
+  userId: string;
+  profileId: ProcessingProfileId;
+  algorithms: {
+    noise: NoiseEstimationMethod;
+    smoothing: SmoothingMethod;
+    baseline: BaselineMethod;
+    integration: IntegrationMethod;
+  };
+  params: ProcessingParams;
+  candidateCount: number;
+  acceptedCount: number;
+  rejectedCount: number;
+  uncertainCount: number;
+  manualEditsCount: number;
+  finalIntegrationMethod: IntegrationMethod;
+  processingTimeMs: number;
 }
 
 export type ResolutionStatus =
@@ -170,12 +330,23 @@ export interface ProcessedChromatogram {
   baseline: number[];
   corrected: number[];
   noiseRms: number;
+  noiseAnalysis?: NoiseAnalysisReport;
+  validation?: DataValidationReport;
   baselineDriftSlope: number;
   baselineDriftPercent: number;
   baselineDriftDetected: boolean;
   peaks: Peak[];
+  candidates?: PeakCandidate[];
+  rejectedCandidates?: PeakCandidate[];
+  uncertainCandidates?: PeakCandidate[];
+  totalRawMaximaCount?: number;
+  totalRejectedCount?: number;
+  totalUncertainCount?: number;
   resolutions: PeakPairResolution[];
   totalArea: number;
+  areaDenominatorNote?: string;
+  smoothingDistortionWarning?: string | null;
+  processingTimeMs?: number;
   warnings: ScientificWarning[];
 }
 

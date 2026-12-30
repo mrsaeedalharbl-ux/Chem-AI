@@ -4,13 +4,19 @@ import type { NextFunction, Request, Response } from 'express';
 import { db } from '../src/db/index.ts';
 import {
   aiConsents,
+  apiKeys,
   auditLogs,
   authSessions,
+  organizationMembers,
+  organizationOnboarding,
+  organizations,
+  organizationSubscriptions,
   users,
   workspaceMembers,
   workspaces,
 } from '../src/db/schema.ts';
 import { adminAuth } from '../src/lib/firebase-admin.ts';
+import { ensureDefaultSubscriptionPlans } from './saasPaymentProvider.ts';
 import {
   CHROMAI_ALGORITHM_VERSION,
   CHROMAI_SOFTWARE_VERSION,
@@ -30,9 +36,13 @@ export interface AuthenticatedContext {
   displayName: string;
   role: RbacRole;
   permissions: RolePermissions;
+  organizationId: string;
+  organizationName: string;
   workspaceId: string;
-  authMethod: 'firebase' | 'password';
+  authMethod: 'firebase' | 'password' | 'api_key';
   sessionId?: string;
+  apiKeyId?: string;
+  apiKeyScopes?: string[];
   emailVerified: boolean;
   mfaEnabled: boolean;
 }
@@ -60,7 +70,10 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 }
 
 export function setSessionCookie(res: Response, rawToken: string, req: Request): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env['NODE_ENV'] === 'production';
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env['NODE_ENV'] === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
     'Path=/',
@@ -72,7 +85,10 @@ export function setSessionCookie(res: Response, rawToken: string, req: Request):
 }
 
 export function clearSessionCookie(res: Response, req: Request): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env['NODE_ENV'] === 'production';
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env['NODE_ENV'] === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
@@ -84,40 +100,184 @@ export function clearSessionCookie(res: Response, req: Request): void {
 }
 
 /**
- * Ensures every user has a personal isolated workspace + default ai_consents row (enabled = false).
+ * Ensures every user has an Organization, a 14-day Trial Subscription,
+ * an Onboarding checklist, an isolated Lab Workspace, and default ai_consents (enabled = false).
  */
 export async function ensureUserWorkspaceAndConsent(
   userId: number,
   displayName: string,
-  role: RbacRole
-): Promise<string> {
-  const existingWs = await db
+  role: RbacRole,
+  requestedOrgId?: string,
+  requestedWorkspaceId?: string
+): Promise<{
+  organizationId: string;
+  organizationName: string;
+  workspaceId: string;
+  effectiveRole: RbacRole;
+}> {
+  await ensureDefaultSubscriptionPlans();
+
+  // 1. Resolve organization membership (respecting requestedOrgId ONLY if verified member)
+  let memberships = await db
+    .select({
+      member: organizationMembers,
+      org: organizations,
+    })
+    .from(organizationMembers)
+    .innerJoin(organizations, eq(organizationMembers.organizationId, organizations.id))
+    .where(and(eq(organizationMembers.userId, userId), eq(organizationMembers.status, 'active')));
+
+  let activeOrg = requestedOrgId
+    ? memberships.find((m) => m.org.id === requestedOrgId)
+    : memberships[0];
+
+  if (!activeOrg) {
+    if (memberships.length > 0) {
+      activeOrg = memberships[0];
+    } else {
+      const orgId = `org_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+      const slugBase = (displayName || `lab-${userId}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 28);
+      const slug = `${slugBase || 'lab'}-${orgId.slice(-6)}`;
+      const orgName = `${displayName || 'Personal'} Analytical Organization`;
+      const orgRole: RbacRole =
+        role === 'Platform Support Administrator'
+          ? 'Platform Support Administrator'
+          : role === 'External Customer'
+            ? 'External Customer'
+            : 'Organization Owner';
+
+      const [createdOrg] = await db
+        .insert(organizations)
+        .values({
+          id: orgId,
+          name: orgName,
+          slug,
+          ownerUserId: userId,
+          labType: 'Analytical Chemistry Lab',
+        })
+        .returning();
+
+      const [createdMember] = await db
+        .insert(organizationMembers)
+        .values({
+          organizationId: orgId,
+          userId,
+          role: orgRole,
+          canViewBilling: orgRole === 'Organization Owner',
+          canManageOrg: orgRole === 'Organization Owner',
+          status: 'active',
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      // Default 14-day Trial subscription on Laboratory plan for commercial evaluation
+      const now = new Date();
+      const trialEnd = new Date(now.getTime() + 14 * 24 * 3600 * 1000);
+      await db
+        .insert(organizationSubscriptions)
+        .values({
+          id: `sub_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+          organizationId: orgId,
+          planCode: 'laboratory',
+          status: 'trialing',
+          billingCycle: 'monthly',
+          providerName: 'not_configured',
+          trialEndsAt: trialEnd,
+          currentPeriodStart: now,
+          currentPeriodEnd: trialEnd,
+        })
+        .onConflictDoNothing();
+
+      await db
+        .insert(organizationOnboarding)
+        .values({
+          organizationId: orgId,
+          completedStepsJson: ['create_org'],
+          configJson: { labType: 'Analytical Chemistry Lab' },
+          isCompleted: false,
+        })
+        .onConflictDoNothing();
+
+      activeOrg = {
+        org: createdOrg,
+        member: createdMember ?? {
+          id: 0,
+          organizationId: orgId,
+          userId,
+          role: orgRole,
+          canViewBilling: true,
+          canManageOrg: true,
+          status: 'active',
+          createdAt: now,
+        },
+      };
+    }
+  }
+
+  const organizationId = activeOrg.org.id;
+  const organizationName = activeOrg.org.name;
+  // Preserve Platform Support Administrator or explicit user role when appropriate
+  const effectiveRole: RbacRole =
+    role === 'Platform Support Administrator'
+      ? 'Platform Support Administrator'
+      : ((activeOrg.member.role as RbacRole) || role || 'Laboratory Analyst');
+
+  // 2. Resolve isolated workspace inside the active organization
+  let wsList = await db
     .select()
     .from(workspaces)
-    .where(eq(workspaces.ownerUserId, userId))
-    .limit(1);
+    .where(eq(workspaces.organizationId, organizationId));
+
+  // Backfill legacy V4.0 workspace if owned by this user and missing organizationId
+  if (wsList.length === 0) {
+    const legacyWs = await db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.ownerUserId, userId))
+      .limit(1);
+    if (legacyWs.length > 0) {
+      await db
+        .update(workspaces)
+        .set({ organizationId })
+        .where(eq(workspaces.id, legacyWs[0].id));
+      wsList = [{ ...legacyWs[0], organizationId }];
+    }
+  }
 
   let workspaceId: string;
-  if (existingWs.length > 0) {
-    workspaceId = existingWs[0].id;
+  const requestedMatch = requestedWorkspaceId
+    ? wsList.find((w) => w.id === requestedWorkspaceId)
+    : undefined;
+
+  if (requestedMatch) {
+    workspaceId = requestedMatch.id;
+  } else if (wsList.length > 0) {
+    workspaceId = wsList[0].id;
   } else {
     workspaceId = `ws_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     await db.insert(workspaces).values({
       id: workspaceId,
       ownerUserId: userId,
-      name: `${displayName || 'Personal'} Private Lab Workspace`,
-      description: 'Isolated multi-user analytical chemistry workspace',
+      organizationId,
+      name: `${displayName || 'Primary'} Analytical Lab`,
+      description: 'Isolated organization laboratory workspace',
+      labType: activeOrg.org.labType || 'Analytical QC',
     });
     await db
       .insert(workspaceMembers)
       .values({
         workspaceId,
         userId,
-        role,
+        role: effectiveRole,
       })
       .onConflictDoNothing();
   }
 
+  // 3. Ensure default ai_consents row (strictly OFF by default)
   await db
     .insert(aiConsents)
     .values({
@@ -136,7 +296,7 @@ export async function ensureUserWorkspaceAndConsent(
     })
     .onConflictDoNothing();
 
-  return workspaceId;
+  return { organizationId, organizationName, workspaceId, effectiveRole };
 }
 
 /**
@@ -176,7 +336,7 @@ export async function upsertFirebaseUser(
         email: cleanEmail,
         displayName: displayName || cleanEmail.split('@')[0],
         emailVerified,
-        role: 'Workspace Owner',
+        role: 'Organization Owner',
       })
       .onConflictDoUpdate({
         target: users.uid,
@@ -189,12 +349,12 @@ export async function upsertFirebaseUser(
     userRow = inserted[0];
   }
 
-  const workspaceId = await ensureUserWorkspaceAndConsent(
+  const tenant = await ensureUserWorkspaceAndConsent(
     userRow.id,
     userRow.displayName,
-    (userRow.role as RbacRole) || 'Workspace Owner'
+    (userRow.role as RbacRole) || 'Organization Owner'
   );
-  return { userRow, workspaceId };
+  return { userRow, ...tenant };
 }
 
 /**
@@ -289,11 +449,74 @@ export async function appendAuditLog(params: {
 
 /**
  * Resolves verified authentication context from:
- * 1) `Authorization: Bearer <token>` (either `chr_...` server session OR Firebase ID token)
- * 2) `HttpOnly` cookie `chromai_session` (server session)
- * Never trusts client-supplied userId/workspaceId/role.
+ * 1) `X-API-Key: chak_...` (scoped organization API key — never escalates role/org)
+ * 2) `Authorization: Bearer <token>` (server session `chr_...` OR Firebase ID token)
+ * 3) `HttpOnly` cookie `chromai_session`
  */
 export async function resolveAuthFromRequest(req: Request): Promise<AuthenticatedContext | null> {
+  const requestedOrgId =
+    typeof req.headers['x-organization-id'] === 'string'
+      ? req.headers['x-organization-id'].trim()
+      : undefined;
+  const requestedWorkspaceId =
+    typeof req.headers['x-workspace-id'] === 'string'
+      ? req.headers['x-workspace-id'].trim()
+      : undefined;
+
+  // Case 0: Scoped API Key (`X-API-Key: chak_...`)
+  const rawApiKey =
+    typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+  if (rawApiKey.startsWith('chak_')) {
+    const keyHash = sha256Hex(rawApiKey);
+    const now = new Date();
+    const rows = await db
+      .select({
+        key: apiKeys,
+        user: users,
+        org: organizations,
+      })
+      .from(apiKeys)
+      .innerJoin(users, eq(apiKeys.createdByUserId, users.id))
+      .innerJoin(organizations, eq(apiKeys.organizationId, organizations.id))
+      .where(
+        and(
+          eq(apiKeys.keyHash, keyHash),
+          isNull(apiKeys.revokedAt),
+          eq(users.isActive, true),
+          eq(organizations.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (rows.length === 0) return null;
+    const { key, user, org } = rows[0];
+    if (key.expiresAt && key.expiresAt < now) return null;
+
+    await db
+      .update(apiKeys)
+      .set({ lastUsedAt: now })
+      .where(eq(apiKeys.id, key.id))
+      .catch(() => {});
+
+    const roleCeiling = (key.roleCeiling as RbacRole) || 'Laboratory Analyst';
+    return {
+      userId: user.id,
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName,
+      role: roleCeiling,
+      permissions: getPermissionsForRole(roleCeiling),
+      organizationId: org.id,
+      organizationName: org.name,
+      workspaceId: key.workspaceId,
+      authMethod: 'api_key',
+      apiKeyId: key.id,
+      apiKeyScopes: Array.isArray(key.scopesJson) ? (key.scopesJson as string[]) : [],
+      emailVerified: user.emailVerified,
+      mfaEnabled: user.mfaEnabled,
+    };
+  }
+
   const authHeader = req.headers.authorization;
   let bearerToken = '';
   if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -302,7 +525,7 @@ export async function resolveAuthFromRequest(req: Request): Promise<Authenticate
   const cookies = parseCookies(req.headers.cookie);
   const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
 
-  // Case A: Server-issued opaque session token (`chr_...`) via Bearer or HttpOnly cookie
+  // Case A: Server-issued opaque session token (`chr_...`)
   const candidateSessionToken = bearerToken.startsWith('chr_')
     ? bearerToken
     : !bearerToken && cookieToken.startsWith('chr_')
@@ -331,16 +554,24 @@ export async function resolveAuthFromRequest(req: Request): Promise<Authenticate
 
     if (rows.length === 0) return null;
     const { session, user } = rows[0];
-    const role = (user.role as RbacRole) || 'Laboratory Analyst';
-    const workspaceId = await ensureUserWorkspaceAndConsent(user.id, user.displayName, role);
+    const baseRole = (user.role as RbacRole) || 'Laboratory Analyst';
+    const tenant = await ensureUserWorkspaceAndConsent(
+      user.id,
+      user.displayName,
+      baseRole,
+      requestedOrgId,
+      requestedWorkspaceId
+    );
     return {
       userId: user.id,
       uid: user.uid,
       email: user.email,
       displayName: user.displayName,
-      role,
-      permissions: getPermissionsForRole(role),
-      workspaceId,
+      role: tenant.effectiveRole,
+      permissions: getPermissionsForRole(tenant.effectiveRole),
+      organizationId: tenant.organizationId,
+      organizationName: tenant.organizationName,
+      workspaceId: tenant.workspaceId,
       authMethod: 'password',
       sessionId: session.id,
       emailVerified: user.emailVerified,
@@ -354,21 +585,18 @@ export async function resolveAuthFromRequest(req: Request): Promise<Authenticate
       const decoded = await adminAuth.verifyIdToken(bearerToken);
       const email = decoded.email || `${decoded.uid}@firebase.local`;
       const name = decoded.name || email.split('@')[0];
-      const { userRow, workspaceId } = await upsertFirebaseUser(
-        decoded.uid,
-        email,
-        name,
-        Boolean(decoded.email_verified)
-      );
+      const { userRow, organizationId, organizationName, workspaceId, effectiveRole } =
+        await upsertFirebaseUser(decoded.uid, email, name, Boolean(decoded.email_verified));
       if (!userRow.isActive) return null;
-      const role = (userRow.role as RbacRole) || 'Workspace Owner';
       return {
         userId: userRow.id,
         uid: userRow.uid,
         email: userRow.email,
         displayName: userRow.displayName,
-        role,
-        permissions: getPermissionsForRole(role),
+        role: effectiveRole,
+        permissions: getPermissionsForRole(effectiveRole),
+        organizationId,
+        organizationName,
         workspaceId,
         authMethod: 'firebase',
         emailVerified: userRow.emailVerified,
@@ -390,7 +618,9 @@ export const requireAuth = async (
   try {
     const ctx = await resolveAuthFromRequest(req);
     if (!ctx) {
-      res.status(401).json({ error: 'Authentication required. Please sign in to access your private laboratory workspace.' });
+      res.status(401).json({
+        error: 'Authentication required. Please sign in to access your laboratory workspace.',
+      });
       return;
     }
     req.auth = ctx;
@@ -401,7 +631,10 @@ export const requireAuth = async (
   }
 };
 
-export function requirePermission(check: (perms: RolePermissions) => boolean, denialMessage: string) {
+export function requirePermission(
+  check: (perms: RolePermissions) => boolean,
+  denialMessage: string
+) {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     if (!req.auth) {
       res.status(401).json({ error: 'Authentication required.' });

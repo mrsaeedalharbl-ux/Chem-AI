@@ -6,14 +6,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
+  BookMarked,
   BookOpen,
   Brain,
+  Building2,
   Calculator,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   ClipboardList,
+  Code2,
+  Compass,
   Cpu,
   FileText,
   FlaskConical,
@@ -22,6 +27,7 @@ import {
   Languages,
   Layers,
   LayoutDashboard,
+  Link2,
   Lock,
   LogOut,
   Menu,
@@ -33,6 +39,7 @@ import {
   ScatterChart,
   Scissors,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Sliders,
@@ -49,6 +56,7 @@ import {
   AuthUserProfile,
   clearMemorySessionToken,
   ServerAiConsent,
+  setActiveTenantHeaders,
 } from './lib/apiClient';
 import {
   AuditEntry,
@@ -101,9 +109,18 @@ import { HistoryValidationView } from './components/HistoryValidationView';
 import { ReportsView, SettingsView } from './components/ReportsSettingsView';
 import { DemoLandingView } from './components/DemoLandingView';
 import { SecurityPrivacyView } from './components/SecurityPrivacyView';
+import { OrgBillingView } from './components/OrgBillingView';
+import { CustomerPortalView } from './components/CustomerPortalView';
+import { ReviewWorkflowView } from './components/ReviewWorkflowView';
+import { MethodLibraryView } from './components/MethodLibraryView';
+import { LabBiView } from './components/LabBiView';
+import { ApiIntegrationsView } from './components/ApiIntegrationsView';
+import { OnboardingWizardView } from './components/OnboardingWizardView';
+import { PlatformAdminView } from './components/PlatformAdminView';
+import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { ToastContainer, ToastItem, ToastVariant } from './components/ToastContainer';
 
-type NavGroupKey = 'core' | 'science' | 'aiQuality' | 'labOps' | 'records';
+type NavGroupKey = 'core' | 'science' | 'aiQuality' | 'labOps' | 'commercial' | 'records';
 
 const NAV_GROUPS: {
   key: NavGroupKey;
@@ -146,6 +163,19 @@ const NAV_GROUPS: {
       { id: 'lims', icon: ClipboardList, keywords: 'samples qr reagents standards crm eln notebook inventory' },
       { id: 'instruments', icon: Cpu, keywords: 'hplc uhplc gc lc-ms icp-ms ftir mzml netcdf maintenance' },
       { id: 'workflows', icon: Bell, keywords: 'automation alerts reminders expiring standards queue' },
+      { id: 'methods', icon: BookMarked, keywords: 'method library sop hplc gc ftir verified templates versions' },
+      { id: 'reviews', icon: ClipboardCheck, keywords: 'scientific review approval signoff lock version qa' },
+    ],
+  },
+  {
+    key: 'commercial',
+    items: [
+      { id: 'organization', icon: Building2, keywords: 'organization billing plans subscription seats workspaces' },
+      { id: 'portal', icon: Link2, keywords: 'customer portal sample orders share links external' },
+      { id: 'bi', icon: BarChart3, keywords: 'business intelligence kpi turnaround qc rate utilization cost' },
+      { id: 'developer', icon: Code2, keywords: 'api keys webhooks openapi rest v1 integration lims' },
+      { id: 'onboarding', icon: Compass, keywords: 'setup wizard onboarding checklist guide' },
+      { id: 'platform-admin', icon: Server, keywords: 'platform admin operator telemetry plans inquiries' },
     ],
   },
   {
@@ -175,6 +205,7 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('demo') === '1';
   });
+  const [guidedTourActive, setGuidedTourActive] = useState<boolean>(false);
 
   const notify = useCallback((variant: ToastVariant, title: string, message?: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -276,6 +307,7 @@ export default function App() {
     science: false,
     aiQuality: false,
     labOps: false,
+    commercial: false,
     records: false,
   });
   const [searchOpen, setSearchOpen] = useState(false);
@@ -929,9 +961,10 @@ export default function App() {
             user.email
           );
         }}
-        onEnterDemoMode={() => {
+        onEnterDemoMode={(startTour) => {
           setIsDemoMode(true);
-          setActiveNav('dashboard');
+          setActiveNav(startTour ? 'viewer' : 'dashboard');
+          setGuidedTourActive(Boolean(startTour));
           notify(
             'info',
             language === 'ar' ? 'وضع التجربة الاصطناعي المعزول' : 'Safe Synthetic Demo Active',
@@ -1030,8 +1063,15 @@ export default function App() {
                 )}
 
                 {(!isCollapsed || sidebarCollapsed) &&
-                  group.items.map((item) => {
-                    const Icon = item.icon;
+                  group.items
+                    .filter((item) => {
+                      if (item.id === 'platform-admin') {
+                        return Boolean(authUser?.permissions.canAccessPlatformAdmin);
+                      }
+                      return true;
+                    })
+                    .map((item) => {
+                      const Icon = item.icon;
                     const active = activeNav === item.id;
                     const alertCount =
                       item.id === 'workflows' ? workflowNotifications.length : 0;
@@ -1137,6 +1177,17 @@ export default function App() {
               <>
                 <button
                   type="button"
+                  onClick={() => {
+                    setActiveNav('viewer');
+                    setGuidedTourActive(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-md whitespace-nowrap"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">{language === 'ar' ? 'جولة تفاعلية' : 'Guided Tour'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleResetDemoWorkspace}
                   title="Reset synthetic demo data"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-md whitespace-nowrap"
@@ -1146,7 +1197,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsDemoMode(false)}
+                  onClick={() => {
+                    setGuidedTourActive(false);
+                    setIsDemoMode(false);
+                  }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 rounded-md whitespace-nowrap"
                 >
                   <Lock className="w-3.5 h-3.5" />
@@ -1460,6 +1514,77 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'organization' && (
+            <OrgBillingView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onTenantChanged={(orgId, wsId) => {
+                setActiveTenantHeaders(orgId || null, wsId || null);
+                void refreshSessionProfile();
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'portal' && (
+            <CustomerPortalView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'reviews' && (
+            <ReviewWorkflowView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'methods' && (
+            <MethodLibraryView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'bi' && (
+            <LabBiView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'developer' && (
+            <ApiIntegrationsView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'onboarding' && (
+            <OnboardingWizardView
+              language={language}
+              isDemoMode={isDemoMode}
+              onNavigate={setActiveNav}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'platform-admin' && (
+            <PlatformAdminView language={language} onNotify={notify} />
+          )}
+
           {activeNav === 'settings' && (
             <SettingsView
               language={language}
@@ -1471,6 +1596,12 @@ export default function App() {
             />
           )}
         </main>
+        <GuidedTourOverlay
+          language={language}
+          active={isDemoMode && guidedTourActive}
+          onClose={() => setGuidedTourActive(false)}
+          onNavigate={setActiveNav}
+        />
       </div>
 
       {/* Unified Global Search Modal (Cmd/Ctrl+K) */}
