@@ -1,0 +1,8 @@
+{
+  "name": "ChromAI",
+  "description": "An Intelligent Analytical Chromatography Analysis & Interpretation Platform with scientific signal processing, peak detection, integration, quantitative calibration, sample comparison, AI analyst, and educational tutor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
