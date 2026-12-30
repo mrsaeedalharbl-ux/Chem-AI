@@ -965,6 +965,7 @@ export async function generatePdfReport(payload: PdfReportRequestPayload): Promi
     await execFileAsync(
       chromiumBin,
       [
+        '--headless=new',
         '--no-sandbox',
         '--disable-gpu',
         '--disable-dev-shm-usage',

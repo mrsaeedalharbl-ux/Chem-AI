@@ -733,6 +733,7 @@ export async function generatePlatformGuidePdfBuffer(): Promise<Buffer> {
     await execFileAsync(
       chromiumBin,
       [
+        '--headless=new',
         '--no-sandbox',
         '--disable-gpu',
         '--disable-dev-shm-usage',
