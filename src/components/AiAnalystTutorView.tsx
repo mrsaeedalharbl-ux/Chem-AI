@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from '../lib/apiClient';
 import {
   AlertCircle,
   BookOpen,
@@ -179,7 +180,7 @@ export const AiAnalystTutorView: React.FC<AiAnalystTutorViewProps> = ({
     setLoadingAnalyst(true);
 
     try {
-      const resp = await fetch('/api/ai/analyst', {
+      const resp = await apiFetch('/api/ai/analyst', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -225,7 +226,7 @@ export const AiAnalystTutorView: React.FC<AiAnalystTutorViewProps> = ({
     setLoadingTutor(true);
     setQuizAnswers({});
     try {
-      const resp = await fetch('/api/ai/tutor', {
+      const resp = await apiFetch('/api/ai/tutor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

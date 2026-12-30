@@ -51,6 +51,15 @@ function escapeHtml(val: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+function escapeCssString(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n\f<>]/g, ' ')
+    .slice(0, 140);
+}
+
 function fmtNum(val: number | null | undefined, digits = 3, fallback = '—'): string {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
   return val.toFixed(digits);
@@ -430,7 +439,7 @@ export function buildReportHtml(payload: PdfReportRequestPayload, reportId: stri
     size: A4 portrait;
     margin: 18mm 13mm 18mm 13mm;
     @top-left {
-      content: "${escapeHtml(headerLeft)}";
+      content: "${escapeCssString(headerLeft)}";
       font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
       font-size: 7.5pt;
       color: #64748b;
@@ -438,7 +447,7 @@ export function buildReportHtml(payload: PdfReportRequestPayload, reportId: stri
       padding-bottom: 4pt;
     }
     @top-right {
-      content: "${escapeHtml(generatedDateFormatted)}";
+      content: "${escapeCssString(generatedDateFormatted)}";
       font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
       font-size: 7.5pt;
       color: #64748b;
@@ -446,7 +455,7 @@ export function buildReportHtml(payload: PdfReportRequestPayload, reportId: stri
       padding-bottom: 4pt;
     }
     @bottom-left {
-      content: "${escapeHtml(footerLeft)}";
+      content: "${escapeCssString(footerLeft)}";
       font-family: "IBM Plex Sans", "DejaVu Sans", sans-serif;
       font-size: 7.5pt;
       color: #64748b;
@@ -926,7 +935,8 @@ function buildMinimalFallbackPdf(payload: PdfReportRequestPayload, reportId: str
 }
 
 export async function generatePdfReport(payload: PdfReportRequestPayload): Promise<PdfGenerationOutput> {
-  const reportId = payload.reportId || generateReportId();
+  const rawReportId = typeof payload.reportId === 'string' ? payload.reportId.trim() : '';
+  const reportId = /^[A-Za-z0-9_-]{6,40}$/.test(rawReportId) ? rawReportId : generateReportId();
   const generatedAtIso = new Date().toISOString();
   const safeSample = sanitizeFilename(payload.processed.raw.name);
   const filename = `ChromAI_Report_${safeSample}_${reportId}.pdf`;
@@ -943,8 +953,12 @@ export async function generatePdfReport(payload: PdfReportRequestPayload): Promi
 
   const html = buildReportHtml(payload, reportId, generatedAtIso);
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'chromai-pdf-'));
-  const htmlPath = path.join(tmpDir, `${reportId}.html`);
-  const pdfPath = path.join(tmpDir, `${reportId}.pdf`);
+  const htmlPath = path.resolve(tmpDir, `${reportId}.html`);
+  const pdfPath = path.resolve(tmpDir, `${reportId}.pdf`);
+  const safePrefix = tmpDir.endsWith(path.sep) ? tmpDir : `${tmpDir}${path.sep}`;
+  if (!htmlPath.startsWith(safePrefix) || !pdfPath.startsWith(safePrefix)) {
+    throw new Error('Blocked unsafe PDF temporary path.');
+  }
 
   try {
     await fs.writeFile(htmlPath, html, 'utf8');
@@ -954,7 +968,6 @@ export async function generatePdfReport(payload: PdfReportRequestPayload): Promi
         '--no-sandbox',
         '--disable-gpu',
         '--disable-dev-shm-usage',
-        '--allow-file-access-from-files',
         `--print-to-pdf=${pdfPath}`,
         '--print-to-pdf-no-header',
         `file://${htmlPath}`,

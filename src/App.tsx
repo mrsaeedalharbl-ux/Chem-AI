@@ -6,7 +6,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Bell,
+  BookOpen,
   Brain,
+  Calculator,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  ClipboardList,
+  Cpu,
   FileText,
   FlaskConical,
   GitCompare,
@@ -14,18 +22,34 @@ import {
   Languages,
   Layers,
   LayoutDashboard,
+  Lock,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCcw,
   Save,
+  ScatterChart,
   Scissors,
+  Search,
   Settings,
   ShieldCheck,
+  Sliders,
   Sun,
   Upload,
+  Waves,
+  Wrench,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, logOutFirebase } from './lib/firebase';
+import {
+  apiFetch,
+  AuthUserProfile,
+  clearMemorySessionToken,
+  ServerAiConsent,
+} from './lib/apiClient';
 import {
   AuditEntry,
   CalibrationPoint,
@@ -47,31 +71,92 @@ import { computeCalibration, computeReplicateStats, quantifyUnknowns } from './e
 import { buildInitialSyntheticQcSeries, evaluateQcSeries } from './engine/qcEngine';
 import { buildSyntheticDatasets, SYNTHETIC_CALIBRATION_POINTS } from './engine/syntheticDatasets';
 import { runScientificValidationSuite } from './engine/validationSuite';
+import {
+  buildDefaultValidationState,
+  evaluateMethodValidation,
+  ValidationAcceptanceCriteria,
+  ValidationInputData,
+} from './engine/validationCenterEngine';
+import {
+  buildInitialLabState,
+  evaluateWorkflowAutomation,
+  LabWorkspaceState,
+} from './engine/labOpsEngine';
 import { Language, NavSection, TRANSLATIONS } from './i18n/translations';
 import { DashboardView } from './components/DashboardView';
 import { ImportView } from './components/ImportView';
 import { ChromatogramWorkspaceView } from './components/ChromatogramWorkspaceView';
 import { QuantitativeView } from './components/QuantitativeView';
 import { QualityControlView } from './components/QualityControlView';
-import { AiAnalystTutorView } from './components/AiAnalystTutorView';
+import { AiLabCopilotView } from './components/AiLabCopilotView';
+import { SpectralIntelligenceView } from './components/SpectralIntelligenceView';
+import { MethodDevelopmentView, MethodValidationView } from './components/MethodDevValidationView';
+import { SmartLabToolkitView } from './components/SmartLabToolkitView';
+import { ChemometricsView } from './components/ChemometricsView';
+import { LabManagementView, WorkflowAutomationView } from './components/LabManagementView';
+import { InstrumentIntelligenceView, TroubleshootingCenterView } from './components/InstrumentTroubleshootView';
+import { ResearchAssistantView } from './components/ResearchAssistantView';
 import { ComparisonView } from './components/ComparisonView';
 import { HistoryValidationView } from './components/HistoryValidationView';
 import { ReportsView, SettingsView } from './components/ReportsSettingsView';
+import { DemoLandingView } from './components/DemoLandingView';
+import { SecurityPrivacyView } from './components/SecurityPrivacyView';
 import { ToastContainer, ToastItem, ToastVariant } from './components/ToastContainer';
 
-const NAV_ITEMS: { id: NavSection; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'dashboard', icon: LayoutDashboard },
-  { id: 'import', icon: Upload },
-  { id: 'viewer', icon: Activity },
-  { id: 'peaks', icon: Layers },
-  { id: 'integration', icon: Scissors },
-  { id: 'quant', icon: FlaskConical },
-  { id: 'qc', icon: ShieldCheck },
-  { id: 'ai', icon: Brain },
-  { id: 'compare', icon: GitCompare },
-  { id: 'history', icon: History },
-  { id: 'reports', icon: FileText },
-  { id: 'settings', icon: Settings },
+type NavGroupKey = 'core' | 'science' | 'aiQuality' | 'labOps' | 'records';
+
+const NAV_GROUPS: {
+  key: NavGroupKey;
+  items: { id: NavSection; icon: React.ComponentType<{ className?: string }>; keywords: string }[];
+}[] = [
+  {
+    key: 'core',
+    items: [
+      { id: 'dashboard', icon: LayoutDashboard, keywords: 'overview home summary kpi' },
+      { id: 'import', icon: Upload, keywords: 'csv jcamp upload digitize new run' },
+      { id: 'viewer', icon: Activity, keywords: 'chromatogram plot zoom baseline signal' },
+      { id: 'peaks', icon: Layers, keywords: 'peak detection snr prominence resolution' },
+      { id: 'integration', icon: Scissors, keywords: 'manual bounds area perpendicular tangent' },
+      { id: 'quant', icon: FlaskConical, keywords: 'calibration regression lod loq recovery dilution' },
+      { id: 'compare', icon: GitCompare, keywords: 'overlay batch shift drift compare' },
+    ],
+  },
+  {
+    key: 'science',
+    items: [
+      { id: 'spectral', icon: Waves, keywords: 'ftir uv-vis raman ms spectroscopy library match' },
+      { id: 'method-dev', icon: Sliders, keywords: 'doe ccd rsm factorial response surface gradient method' },
+      { id: 'validation', icon: ClipboardCheck, keywords: 'ich q2 q14 selectivity accuracy precision uncertainty' },
+      { id: 'chemometrics', icon: ScatterChart, keywords: 'pca pls pls-da kmeans hotelling outliers multivariate' },
+      { id: 'toolkit', icon: Calculator, keywords: 'molarity dilution c1v1 ppm beer-lambert gum extraction statistics' },
+    ],
+  },
+  {
+    key: 'aiQuality',
+    items: [
+      { id: 'ai', icon: Brain, keywords: 'copilot analyst tutor gemini assistant interpretation' },
+      { id: 'qc', icon: ShieldCheck, keywords: 'westgard shewhart levey-jennings control chart drift' },
+      { id: 'troubleshoot', icon: Wrench, keywords: 'backpressure tailing carryover bleed ghost peaks safety' },
+      { id: 'research', icon: BookOpen, keywords: 'literature search citations usp epa aoac knowledge' },
+    ],
+  },
+  {
+    key: 'labOps',
+    items: [
+      { id: 'lims', icon: ClipboardList, keywords: 'samples qr reagents standards crm eln notebook inventory' },
+      { id: 'instruments', icon: Cpu, keywords: 'hplc uhplc gc lc-ms icp-ms ftir mzml netcdf maintenance' },
+      { id: 'workflows', icon: Bell, keywords: 'automation alerts reminders expiring standards queue' },
+    ],
+  },
+  {
+    key: 'records',
+    items: [
+      { id: 'history', icon: History, keywords: 'saved runs audit log verification suite' },
+      { id: 'reports', icon: FileText, keywords: 'pdf a4 report export csv excel' },
+      { id: 'security', icon: Lock, keywords: 'security privacy consent mfa rbac backups audit trail export delete' },
+      { id: 'settings', icon: Settings, keywords: 'theme language arabic english instruments' },
+    ],
+  },
 ];
 
 export default function App() {
@@ -81,6 +166,15 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  // V4.0 Multi-User Authentication & Safe Isolated Demo Mode State
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [serverAiConsent, setServerAiConsent] = useState<ServerAiConsent | null>(null);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('demo') === '1';
+  });
 
   const notify = useCallback((variant: ToastVariant, title: string, message?: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -169,6 +263,24 @@ export default function App() {
   const [saveFeedback, setSaveFeedback] = useState<boolean>(false);
   const [validationResults, setValidationResults] = useState(() => runScientificValidationSuite());
 
+  // AI Lab Edition state: Method Validation, LIMS/ELN/Workflows, AI consent & unified search
+  const defaultValState = useMemo(() => buildDefaultValidationState(), []);
+  const [validationData, setValidationData] = useState<ValidationInputData>(defaultValState.data);
+  const [validationCriteria, setValidationCriteria] = useState<ValidationAcceptanceCriteria>(
+    defaultValState.criteria
+  );
+  const [labState, setLabState] = useState<LabWorkspaceState>(() => buildInitialLabState());
+  const [aiDataAuthorized, setAiDataAuthorized] = useState<boolean>(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<NavGroupKey, boolean>>({
+    core: false,
+    science: false,
+    aiQuality: false,
+    labOps: false,
+    records: false,
+  });
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
   const t = TRANSLATIONS[language];
 
   // Sync HTML dir/lang & dark mode class
@@ -181,23 +293,84 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Load persisted history, reports & QC runs from server on mount
+  // Global Cmd/Ctrl+K shortcut for unified lab search
   useEffect(() => {
-    fetch('/api/analyses')
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // V4.0 Auth Session Bootstrap (HttpOnly cookie or Firebase Auth — zero localStorage tokens)
+  const refreshSessionProfile = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/auth/session');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          setAuthUser(data.user);
+          setServerAiConsent(data.aiConsent ?? null);
+          setAiDataAuthorized(Boolean(data.aiConsent?.enabled));
+        } else {
+          setAuthUser(null);
+          setServerAiConsent(null);
+          setAiDataAuthorized(false);
+        }
+      } else {
+        setAuthUser(null);
+        setServerAiConsent(null);
+        setAiDataAuthorized(false);
+      }
+    } catch {
+      setAuthUser(null);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isDemoMode) {
+      setAuthChecked(true);
+      return;
+    }
+    refreshSessionProfile();
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) {
+        refreshSessionProfile();
+      }
+    });
+    return () => unsub();
+  }, [refreshSessionProfile, isDemoMode]);
+
+  // Load owner-isolated history, reports, QC runs & lab workspace state ONLY when authenticated (never in Demo Mode)
+  useEffect(() => {
+    if (!authUser || isDemoMode) {
+      setSavedHistory([]);
+      setRecentReports([]);
+      return;
+    }
+
+    apiFetch('/api/analyses')
       .then((res) => (res.ok ? res.json() : { records: [] }))
       .then((data) => {
         if (Array.isArray(data.records)) setSavedHistory(data.records);
       })
       .catch(() => {});
 
-    fetch('/api/reports/history')
+    apiFetch('/api/reports/history')
       .then((res) => (res.ok ? res.json() : { reports: [] }))
       .then((data) => {
         if (Array.isArray(data.reports)) setRecentReports(data.reports);
       })
       .catch(() => {});
 
-    fetch('/api/qc')
+    apiFetch('/api/qc')
       .then((res) => (res.ok ? res.json() : { records: [] }))
       .then((data) => {
         if (Array.isArray(data.records) && data.records.length > 0) {
@@ -205,6 +378,97 @@ export default function App() {
         }
       })
       .catch(() => {});
+
+    apiFetch('/api/lab-state')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const s = data?.state ?? data?.labState;
+        if (s && Array.isArray(s.samples)) {
+          setLabState(s);
+        }
+      })
+      .catch(() => {});
+  }, [authUser, isDemoMode]);
+
+  const handleToggleAiDataAuthorized = useCallback(
+    async (next: boolean) => {
+      if (isDemoMode || !authUser) {
+        notify(
+          'info',
+          language === 'ar'
+            ? 'الذكاء الاصطناعي يتطلب تسجيل الدخول والموافقة الصريحة'
+            : 'Sign In Required for External AI',
+          language === 'ar'
+            ? 'وضع التجربة معزول عن خدمات Gemini الخارجية.'
+            : 'Safe Demo Mode is isolated from external Gemini AI services.'
+        );
+        return;
+      }
+      setAiDataAuthorized(next);
+      try {
+        const res = await apiFetch('/api/privacy/consent', {
+          method: 'PUT',
+          body: JSON.stringify({
+            enabled: next,
+            redactPii: serverAiConsent?.redactPii ?? true,
+            categories: {
+              chromatogramMetrics: next,
+              calibrationSummary: next,
+              qcMetrics: next,
+              spectralPeaks: next,
+              troubleshootingSymptoms: next,
+              researchQueries: next,
+              imageDigitization: next,
+            },
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.consent) setServerAiConsent(data.consent);
+        }
+      } catch {
+        // revert on failure handled in Security Center
+      }
+    },
+    [isDemoMode, authUser, serverAiConsent, language, notify]
+  );
+
+  const handleResetDemoWorkspace = useCallback(() => {
+    setDatasets(buildSyntheticDatasets());
+    setActiveDatasetId('syn-gc-2030-mix');
+    setParams(DEFAULT_PROCESSING_PARAMS);
+    setOverridesByRun({});
+    setCalibrationPoints(SYNTHETIC_CALIBRATION_POINTS);
+    setQcMeasurements(buildInitialSyntheticQcSeries());
+    setLabState(buildInitialLabState());
+    setSavedHistory([]);
+    setRecentReports([]);
+    setSelectedPeakId('P3');
+    notify(
+      'info',
+      language === 'ar' ? 'تمت إعادة ضبط بيانات العرض التجريبي' : 'Synthetic Demo Workspace Reset'
+    );
+  }, [language, notify]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network error
+    }
+    try {
+      await logOutFirebase();
+    } catch {
+      // ignore firebase signOut error
+    }
+    clearMemorySessionToken();
+    setAuthUser(null);
+    setServerAiConsent(null);
+    setAiDataAuthorized(false);
+    setIsDemoMode(false);
+    setSavedHistory([]);
+    setRecentReports([]);
+    setActiveNav('dashboard');
   }, []);
 
   const appendAudit = (action: string, details: string) => {
@@ -253,13 +517,178 @@ export default function App() {
     [qcMeasurements]
   );
 
+  const activeValidationReport = useMemo(
+    () => evaluateMethodValidation(validationData, validationCriteria),
+    [validationData, validationCriteria]
+  );
+
+  const workflowNotifications = useMemo(
+    () =>
+      evaluateWorkflowAutomation({
+        labState,
+        qcOutOfControlCount: qcEvaluation.violations.filter((v) => v.severity === 'reject').length,
+        savedHistoryCount: savedHistory.length,
+        activePeakCount: activeProcessed.peaks.length,
+      }),
+    [labState, qcEvaluation.violations, savedHistory.length, activeProcessed.peaks.length]
+  );
+
+  const handleUpdateLabState = useCallback(
+    (next: LabWorkspaceState) => {
+      setLabState(next);
+      if (authUser && !isDemoMode) {
+        apiFetch('/api/lab-state', {
+          method: 'POST',
+          body: JSON.stringify({ state: next }),
+        }).catch(() => {});
+      }
+    },
+    [authUser, isDemoMode]
+  );
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const hits: {
+      id: string;
+      category: string;
+      title: string;
+      subtitle: string;
+      onSelect: () => void;
+    }[] = [];
+
+    for (const grp of NAV_GROUPS) {
+      for (const item of grp.items) {
+        const label = t.nav[item.id];
+        if (!q || label.toLowerCase().includes(q) || item.keywords.includes(q)) {
+          hits.push({
+            id: `nav-${item.id}`,
+            category: t.navGroups[grp.key],
+            title: label,
+            subtitle: item.keywords,
+            onSelect: () => {
+              setActiveNav(item.id);
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      }
+    }
+
+    if (q) {
+      datasets.forEach((ds) => {
+        if (ds.name.toLowerCase().includes(q) || ds.technique.toLowerCase().includes(q)) {
+          hits.push({
+            id: `ds-${ds.id}`,
+            category: 'Chromatogram',
+            title: ds.name,
+            subtitle: `${ds.technique} · ${ds.times.length} pts`,
+            onSelect: () => {
+              handleSelectDataset(ds.id);
+              setActiveNav('viewer');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
+      labState.samples.forEach((s) => {
+        if (
+          s.sampleCode.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.matrix.toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `smp-${s.id}`,
+            category: 'LIMS Sample',
+            title: `${s.sampleCode} — ${s.name}`,
+            subtitle: `${s.status} · ${s.matrix || 'Matrix TBD'}`,
+            onSelect: () => {
+              setActiveNav('lims');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
+      labState.reagents.forEach((r) => {
+        if (r.name.toLowerCase().includes(q) || r.casNumber.toLowerCase().includes(q)) {
+          hits.push({
+            id: `reag-${r.id}`,
+            category: 'Reagent',
+            title: r.name,
+            subtitle: `CAS ${r.casNumber} · Exp ${r.expirationDate}`,
+            onSelect: () => {
+              setActiveNav('lims');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
+      labState.standards.forEach((st) => {
+        if (st.name.toLowerCase().includes(q) || st.certificateId.toLowerCase().includes(q)) {
+          hits.push({
+            id: `std-${st.id}`,
+            category: 'CRM Standard',
+            title: st.name,
+            subtitle: `${st.certificateId} · Exp ${st.expirationDate}`,
+            onSelect: () => {
+              setActiveNav('lims');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
+      labState.elnEntries.forEach((e) => {
+        if (e.title.toLowerCase().includes(q) || e.observations.toLowerCase().includes(q)) {
+          hits.push({
+            id: `eln-${e.id}`,
+            category: 'ELN Notebook',
+            title: e.title,
+            subtitle: `${e.author} · ${e.status}`,
+            onSelect: () => {
+              setActiveNav('lims');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
+      labState.instrumentAssets.forEach((inst) => {
+        if (inst.name.toLowerCase().includes(q) || inst.technique.toLowerCase().includes(q)) {
+          hits.push({
+            id: `inst-${inst.id}`,
+            category: 'Instrument',
+            title: inst.name,
+            subtitle: `${inst.technique} · ${inst.status}`,
+            onSelect: () => {
+              setActiveNav('instruments');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+    }
+
+    return hits.slice(0, 14);
+  }, [searchQuery, t, datasets, labState]);
+
   const handleUpdateQcMeasurements = (next: QcMeasurement[]) => {
     setQcMeasurements(next);
-    fetch('/api/qc', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ records: next }),
-    }).catch(() => {});
+    if (authUser && !isDemoMode) {
+      apiFetch('/api/qc', {
+        method: 'POST',
+        body: JSON.stringify({ records: next }),
+      }).catch(() => {});
+    }
   };
 
   const handleSelectDataset = (id: string) => {
@@ -388,14 +817,15 @@ export default function App() {
     appendAudit('Analysis Saved', `Saved snapshot "${record.name}" with immutable raw data.`);
     notify('success', language === 'ar' ? 'تم حفظ التحليل' : 'Analysis Saved', record.name);
 
-    try {
-      await fetch('/api/analyses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      });
-    } catch {
-      // already stored in client state
+    if (authUser && !isDemoMode) {
+      try {
+        await apiFetch('/api/analyses', {
+          method: 'POST',
+          body: JSON.stringify(record),
+        });
+      } catch {
+        // already stored in client state
+      }
     }
   };
 
@@ -413,14 +843,15 @@ export default function App() {
     };
     setSavedHistory((prev) => [dup, ...prev]);
     notify('success', language === 'ar' ? 'تم نسخ السجل المحفوظ' : 'Saved Snapshot Duplicated', dup.name);
-    try {
-      await fetch('/api/analyses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dup),
-      });
-    } catch {
-      // ignore network error
+    if (authUser && !isDemoMode) {
+      try {
+        await apiFetch('/api/analyses', {
+          method: 'POST',
+          body: JSON.stringify(dup),
+        });
+      } catch {
+        // ignore network error
+      }
     }
   };
 
@@ -440,10 +871,12 @@ export default function App() {
   const handleDeleteSavedRecord = async (id: string) => {
     setSavedHistory((prev) => prev.filter((r) => r.id !== id));
     notify('info', language === 'ar' ? 'تم حذف السجل المحفوظ' : 'Saved Analysis Deleted');
-    try {
-      await fetch(`/api/analyses/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
-      // ignore network error
+    if (authUser && !isDemoMode) {
+      try {
+        await apiFetch(`/api/analyses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {
+        // ignore network error
+      }
     }
   };
 
@@ -468,6 +901,48 @@ export default function App() {
       `${profile.manufacturer} ${profile.model}`
     );
   };
+
+  if (!authChecked && !isDemoMode) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-xs font-mono">
+        Verifying ChromAI secure workspace session…
+      </div>
+    );
+  }
+
+  if (!authUser && !isDemoMode) {
+    return (
+      <DemoLandingView
+        language={language}
+        onChangeLanguage={setLanguage}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onAuthenticated={(user, consent) => {
+          setAuthUser(user);
+          setServerAiConsent(consent);
+          setAiDataAuthorized(Boolean(consent?.enabled));
+          setIsDemoMode(false);
+          setAuthChecked(true);
+          notify(
+            'success',
+            language === 'ar' ? 'مرحباً بك في مساحتك الخاصة' : 'Private Workspace Unlocked',
+            user.email
+          );
+        }}
+        onEnterDemoMode={() => {
+          setIsDemoMode(true);
+          setActiveNav('dashboard');
+          notify(
+            'info',
+            language === 'ar' ? 'وضع التجربة الاصطناعي المعزول' : 'Safe Synthetic Demo Active',
+            language === 'ar'
+              ? 'البيانات اصطناعية في الذاكرة فقط دون اتصال بقاعدة البيانات.'
+              : 'Synthetic datasets in memory only — zero access to production accounts.'
+          );
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -532,32 +1007,66 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeNav === item.id;
+        <nav className="flex-1 overflow-y-auto p-2.5 space-y-3" aria-label="Main navigation">
+          {NAV_GROUPS.map((group) => {
+            const isCollapsed = collapsedGroups[group.key];
             return (
-              <button
-                key={item.id}
-                type="button"
-                title={t.nav[item.id]}
-                aria-label={t.nav[item.id]}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  setActiveNav(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center ${
-                  sidebarCollapsed ? 'lg:justify-center px-2' : 'gap-2.5 px-3'
-                } py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-50'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">{t.nav[item.id]}</span>}
-              </button>
+              <div key={group.key} className="space-y-0.5">
+                {!sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
+                    }
+                    className="w-full flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                  >
+                    <span>{t.navGroups[group.key]}</span>
+                    {isCollapsed ? (
+                      <ChevronRight className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
+                  </button>
+                )}
+
+                {(!isCollapsed || sidebarCollapsed) &&
+                  group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeNav === item.id;
+                    const alertCount =
+                      item.id === 'workflows' ? workflowNotifications.length : 0;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={t.nav[item.id]}
+                        aria-label={t.nav[item.id]}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => {
+                          setActiveNav(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center ${
+                          sidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between gap-2 px-3'
+                        } py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          {!sidebarCollapsed && <span className="truncate">{t.nav[item.id]}</span>}
+                        </span>
+                        {!sidebarCollapsed && alertCount > 0 && (
+                          <span className="font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                            {alertCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
             );
           })}
         </nav>
@@ -613,7 +1122,7 @@ export default function App() {
               aria-label="Active chromatogram dataset"
               value={activeRaw.id}
               onChange={(e) => handleSelectDataset(e.target.value)}
-              className="max-w-[230px] sm:max-w-[340px] truncate px-2.5 py-1 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
+              className="max-w-[210px] sm:max-w-[320px] truncate px-2.5 py-1 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
             >
               {datasets.map((ds) => (
                 <option key={ds.id} value={ds.id}>
@@ -624,6 +1133,64 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isDemoMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleResetDemoWorkspace}
+                  title="Reset synthetic demo data"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-md whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">{language === 'ar' ? 'إعادة ضبط التجربة' : 'Reset Demo'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDemoMode(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 rounded-md whitespace-nowrap"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                </button>
+              </>
+            ) : (
+              authUser && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav('security')}
+                    title={`${authUser.email} (${authUser.role})`}
+                    className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md max-w-[200px] truncate"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">{authUser.displayName || authUser.email}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    title={language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}
+                    aria-label="Sign Out"
+                    className="p-1.5 text-slate-500 hover:text-red-700 dark:hover:text-red-400 border border-slate-200 dark:border-slate-700 rounded-md"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search modules and laboratory records"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 rounded-md whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">
+                {language === 'ar' ? 'بحث موحد...' : 'Search Lab...'}
+              </span>
+              <kbd className="hidden md:inline font-mono text-[10px] px-1 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded">
+                ⌘K
+              </kbd>
+            </button>
             <button
               type="button"
               onClick={handleSaveCurrentRun}
@@ -704,21 +1271,114 @@ export default function App() {
               measurements={qcMeasurements}
               onChangeMeasurements={handleUpdateQcMeasurements}
               activeProcessed={activeProcessed}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
               onNotify={notify}
             />
           )}
 
           {activeNav === 'ai' && (
-            <AiAnalystTutorView
+            <AiLabCopilotView
               language={language}
               processed={activeProcessed}
               instruments={instruments}
               calibration={activeCalibration}
+              unknowns={unknowns}
+              unknownResults={activeUnknownResults}
+              replicateStats={activeReplicateStats}
+              qcEvaluation={qcEvaluation}
+              validationReport={activeValidationReport}
               selectedPeakId={selectedPeakId}
               initialPrompt={pendingAiPrompt}
               onClearInitialPrompt={() => setPendingAiPrompt(null)}
               onInspectPeak={handleInspectPeakFromAi}
               onSaveAiSummary={setLastAiSummary}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+            />
+          )}
+
+          {activeNav === 'spectral' && (
+            <SpectralIntelligenceView
+              language={language}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'method-dev' && (
+            <MethodDevelopmentView
+              language={language}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'validation' && (
+            <MethodValidationView
+              language={language}
+              validationData={validationData}
+              criteria={validationCriteria}
+              onChangeValidationData={setValidationData}
+              onChangeCriteria={setValidationCriteria}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'toolkit' && <SmartLabToolkitView language={language} />}
+
+          {activeNav === 'chemometrics' && (
+            <ChemometricsView language={language} onNotify={notify} />
+          )}
+
+          {activeNav === 'lims' && (
+            <LabManagementView
+              language={language}
+              labState={labState}
+              onUpdateLabState={handleUpdateLabState}
+              activeDatasetName={activeRaw.name}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'instruments' && (
+            <InstrumentIntelligenceView
+              language={language}
+              labState={labState}
+              onUpdateLabState={handleUpdateLabState}
+            />
+          )}
+
+          {activeNav === 'troubleshoot' && (
+            <TroubleshootingCenterView
+              language={language}
+              activeProcessed={activeProcessed}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+            />
+          )}
+
+          {activeNav === 'research' && (
+            <ResearchAssistantView
+              language={language}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+            />
+          )}
+
+          {activeNav === 'workflows' && (
+            <WorkflowAutomationView
+              language={language}
+              labState={labState}
+              onUpdateLabState={handleUpdateLabState}
+              qcOutOfControlCount={
+                qcEvaluation.violations.filter((v) => v.severity === 'reject').length
+              }
+              savedHistoryCount={savedHistory.length}
+              activePeakCount={activeProcessed.peaks.length}
+              onNavigate={setActiveNav}
             />
           )}
 
@@ -776,6 +1436,30 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'security' && (
+            <SecurityPrivacyView
+              language={language}
+              isDemoMode={isDemoMode}
+              user={authUser}
+              aiConsent={serverAiConsent}
+              onConsentUpdated={(consent) => {
+                setServerAiConsent(consent);
+                setAiDataAuthorized(consent.enabled);
+              }}
+              onUserUpdated={setAuthUser}
+              onAccountDeleted={() => {
+                clearMemorySessionToken();
+                setAuthUser(null);
+                setServerAiConsent(null);
+                setAiDataAuthorized(false);
+                setIsDemoMode(false);
+                setActiveNav('dashboard');
+              }}
+              onRequestSignIn={() => setIsDemoMode(false)}
+              onNotify={notify}
+            />
+          )}
+
           {activeNav === 'settings' && (
             <SettingsView
               language={language}
@@ -788,6 +1472,72 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Unified Global Search Modal (Cmd/Ctrl+K) */}
+      {searchOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-start justify-center pt-16 px-4 no-print"
+          onClick={() => setSearchOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Unified Laboratory Search"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl overflow-hidden"
+          >
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'ar'
+                    ? 'ابحث عن الوحدات، الحاسبات، العينات، الكواشف، الأجهزة، أو الدفتر المخبري...'
+                    : 'Search modules, calculators (molarity, FTIR, PCA, ICH), samples, reagents, ELN...'
+                }
+                className="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-hidden"
+              />
+              <button
+                type="button"
+                onClick={() => setSearchOpen(false)}
+                aria-label="Close search"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {searchResults.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No matching laboratory modules or records found.
+                </div>
+              ) : (
+                searchResults.map((hit) => (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    onClick={hit.onSelect}
+                    className="w-full text-start px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/70 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {hit.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{hit.subtitle}</div>
+                    </div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-blue-700 dark:text-blue-400 shrink-0">
+                      {hit.category}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

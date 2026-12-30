@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { apiFetch } from '../lib/apiClient';
 import {
   AlertTriangle,
   Download,
@@ -121,7 +122,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setIsGeneratingPdf(true);
     setPdfError(null);
     try {
-      const response = await fetch('/api/reports/pdf', {
+      const response = await apiFetch('/api/reports/pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

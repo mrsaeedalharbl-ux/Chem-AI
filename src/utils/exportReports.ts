@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { buildXlsxUint8Array, SimpleSheet } from './safeXlsx';
 import {
   AuditEntry,
   CalibrationResult,
@@ -130,14 +130,14 @@ export function exportReportCsv(report: ScientificReportData) {
 }
 
 /**
- * Export multi-sheet scientific Excel (.xlsx) workbook using SheetJS.
+ * Export multi-sheet scientific Excel (.xlsx) workbook using safe OOXML writer.
  */
 export function exportReportExcel(report: ScientificReportData) {
   const { processed, instrument, detectorName, calibration, unknownResults, auditLog } = report;
-  const wb = XLSX.utils.book_new();
+  const sheets: SimpleSheet[] = [];
 
   // Sheet 1: Summary & Parameters
-  const summaryRows = [
+  const summaryRows: unknown[][] = [
     ['ChromAI — Analytical Chromatography Report'],
     ['Report Title', report.reportTitle],
     ['Laboratory', report.laboratoryName],
@@ -168,44 +168,65 @@ export function exportReportExcel(report: ScientificReportData) {
     ['AI Interpretation', report.aiInterpretation],
     ['Limitations & Warnings', report.limitationsNote],
   ];
-  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
+  sheets.push({ name: 'Summary', rows: summaryRows });
 
   // Sheet 2: Peak Table
-  const peakRows = processed.peaks.map((p) => ({
-    Peak_ID: p.id,
-    Label: p.label,
-    [`RT_${processed.raw.timeUnit}`]: Number(p.retentionTime.toFixed(4)),
-    Area: Number(p.area.toFixed(4)),
-    Area_Percent: Number(p.areaPercent.toFixed(2)),
-    Height: Number(p.height.toFixed(4)),
-    Start_Time: Number(p.startTime.toFixed(4)),
-    End_Time: Number(p.endTime.toFixed(4)),
-    Width: Number(p.width.toFixed(4)),
-    FWHM: Number(p.widthHalfHeight.toFixed(4)),
-    Symmetry_As: Number(p.symmetryFactor.toFixed(3)),
-    Tailing_USP_Tf: Number(p.tailingFactor.toFixed(3)),
-    SNR: Number(p.snr.toFixed(2)),
-    Theoretical_Plates_N: Math.round(p.theoreticalPlates),
-    HETP_mm: Number(p.hetpMm.toFixed(4)),
-    Integration_Mode: p.integrationModeUsed,
-    Flags: p.flags.join(', '),
-  }));
-  const wsPeaks = XLSX.utils.json_to_sheet(peakRows);
-  XLSX.utils.book_append_sheet(wb, wsPeaks, 'Peaks');
+  const peakRows: unknown[][] = [
+    [
+      'Peak_ID',
+      'Label',
+      `RT_${processed.raw.timeUnit}`,
+      'Area',
+      'Area_Percent',
+      'Height',
+      'Start_Time',
+      'End_Time',
+      'Width',
+      'FWHM',
+      'Symmetry_As',
+      'Tailing_USP_Tf',
+      'SNR',
+      'Theoretical_Plates_N',
+      'HETP_mm',
+      'Integration_Mode',
+      'Flags',
+    ],
+    ...processed.peaks.map((p) => [
+      p.id,
+      p.label,
+      Number(p.retentionTime.toFixed(4)),
+      Number(p.area.toFixed(4)),
+      Number(p.areaPercent.toFixed(2)),
+      Number(p.height.toFixed(4)),
+      Number(p.startTime.toFixed(4)),
+      Number(p.endTime.toFixed(4)),
+      Number(p.width.toFixed(4)),
+      Number(p.widthHalfHeight.toFixed(4)),
+      Number(p.symmetryFactor.toFixed(3)),
+      Number(p.tailingFactor.toFixed(3)),
+      Number(p.snr.toFixed(2)),
+      Math.round(p.theoreticalPlates),
+      Number(p.hetpMm.toFixed(4)),
+      p.integrationModeUsed,
+      p.flags.join(', '),
+    ]),
+  ];
+  sheets.push({ name: 'Peaks', rows: peakRows });
 
   // Sheet 3: Resolution
-  const resRows = processed.resolutions.map((r) => ({
-    Pair: `${r.peakAId}-${r.peakBId}`,
-    RT_A: Number(r.rtA.toFixed(4)),
-    RT_B: Number(r.rtB.toFixed(4)),
-    Resolution_Rs: Number(r.resolution.toFixed(3)),
-    Selectivity_Alpha: r.selectivityAlpha !== null ? Number(r.selectivityAlpha.toFixed(3)) : 'N/A',
-    Overlap_Percent: Number((r.overlapRatio * 100).toFixed(1)),
-    Status: r.status,
-  }));
-  const wsRes = XLSX.utils.json_to_sheet(resRows);
-  XLSX.utils.book_append_sheet(wb, wsRes, 'Resolution');
+  const resRows: unknown[][] = [
+    ['Pair', 'RT_A', 'RT_B', 'Resolution_Rs', 'Selectivity_Alpha', 'Overlap_Percent', 'Status'],
+    ...processed.resolutions.map((r) => [
+      `${r.peakAId}-${r.peakBId}`,
+      Number(r.rtA.toFixed(4)),
+      Number(r.rtB.toFixed(4)),
+      Number(r.resolution.toFixed(3)),
+      r.selectivityAlpha !== null ? Number(r.selectivityAlpha.toFixed(3)) : 'N/A',
+      Number((r.overlapRatio * 100).toFixed(1)),
+      r.status,
+    ]),
+  ];
+  sheets.push({ name: 'Resolution', rows: resRows });
 
   // Sheet 4: Quantitative Calibration
   if (calibration && calibration.pointsUsed >= 2) {
@@ -241,19 +262,20 @@ export function exportReportExcel(report: ScientificReportData) {
         ]);
       }
     }
-    const wsCal = XLSX.utils.aoa_to_sheet(calRows);
-    XLSX.utils.book_append_sheet(wb, wsCal, 'Quantitative');
+    sheets.push({ name: 'Quantitative', rows: calRows });
   }
 
   // Sheet 5: Audit Log
-  const auditRows = auditLog.map((a) => ({
-    Timestamp: a.timestamp,
-    Action: a.action,
-    Details: a.details,
-  }));
-  const wsAudit = XLSX.utils.json_to_sheet(auditRows);
-  XLSX.utils.book_append_sheet(wb, wsAudit, 'AuditLog');
+  const auditRows: unknown[][] = [
+    ['Timestamp', 'Action', 'Details'],
+    ...auditLog.map((a) => [a.timestamp, a.action, a.details]),
+  ];
+  sheets.push({ name: 'AuditLog', rows: auditRows });
 
+  const bytes = buildXlsxUint8Array(sheets);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
   const safeName = processed.raw.name.replace(/[^a-z0-9_-]/gi, '_').slice(0, 40);
-  XLSX.writeFile(wb, `ChromAI_Report_${safeName}.xlsx`);
+  triggerDownload(blob, `ChromAI_Report_${safeName}.xlsx`);
 }

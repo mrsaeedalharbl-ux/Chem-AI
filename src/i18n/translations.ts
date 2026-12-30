@@ -12,12 +12,30 @@ export type NavSection =
   | 'compare'
   | 'history'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'spectral'
+  | 'method-dev'
+  | 'validation'
+  | 'toolkit'
+  | 'instruments'
+  | 'lims'
+  | 'troubleshoot'
+  | 'chemometrics'
+  | 'research'
+  | 'workflows'
+  | 'security';
 
 export const TRANSLATIONS = {
   en: {
     appName: 'ChromAI',
-    tagline: 'Analytical Chromatography Analysis & Interpretation Platform',
+    tagline: 'AI Lab Edition — Analytical Chemistry Laboratory Platform',
+    navGroups: {
+      core: 'Chromatography',
+      science: 'Analytical Science',
+      aiQuality: 'AI & Quality',
+      labOps: 'Lab Operations',
+      records: 'Records & System',
+    },
     nav: {
       dashboard: 'Dashboard',
       import: 'New Analysis',
@@ -26,11 +44,22 @@ export const TRANSLATIONS = {
       integration: 'Peak Integration',
       quant: 'Quantitative Analysis',
       qc: 'Quality Control (QC)',
-      ai: 'AI Analyst & Tutor',
+      ai: 'AI Lab Copilot',
       compare: 'Sample Comparison',
       history: 'Analysis History',
       reports: 'Reports',
       settings: 'Settings',
+      spectral: 'Spectral Intelligence',
+      'method-dev': 'Method Dev & DoE',
+      validation: 'Method Validation',
+      toolkit: 'Smart Lab Toolkit',
+      instruments: 'Instrument Intelligence',
+      lims: 'LIMS & ELN',
+      troubleshoot: 'Troubleshooting Center',
+      chemometrics: 'Chemometrics (PCA/PLS)',
+      research: 'Scientific Research',
+      workflows: 'Workflow Automation',
+      security: 'Security & Privacy',
     },
     actions: {
       newAnalysis: 'New Analysis',
@@ -109,7 +138,14 @@ export const TRANSLATIONS = {
   },
   ar: {
     appName: 'ChromAI',
-    tagline: 'منصة التحليل الكروماتوغرافي الذكي وتفسير الإشارات',
+    tagline: 'إصدار المختبر الذكي — منصة الكيمياء التحليلية الشاملة',
+    navGroups: {
+      core: 'الكروماتوغرافيا',
+      science: 'العلوم التحليلية',
+      aiQuality: 'الذكاء وضبط الجودة',
+      labOps: 'عمليات المختبر',
+      records: 'السجلات والنظام',
+    },
     nav: {
       dashboard: 'لوحة التحكم',
       import: 'تحليل جديد',
@@ -118,11 +154,22 @@ export const TRANSLATIONS = {
       integration: 'تكامل القمم',
       quant: 'التحليل الكمي',
       qc: 'ضبط الجودة (QC)',
-      ai: 'المحلل والمدرس الذكي',
+      ai: 'المساعد المخبري الذكي',
       compare: 'مقارنة العينات',
       history: 'سجل التحليلات',
       reports: 'التقارير العلمية',
       settings: 'الإعدادات',
+      spectral: 'الذكاء الطيفي (FTIR/UV)',
+      'method-dev': 'تطوير الطرق وDoE',
+      validation: 'التحقق من الطرق (ICH)',
+      toolkit: 'أدوات المختبر الذكية',
+      instruments: 'ذكاء الأجهزة التحليلية',
+      lims: 'إدارة العينات والدفتر ELN',
+      troubleshoot: 'استكشاف الأعطال',
+      chemometrics: 'الكيمياء القياسية (PCA/PLS)',
+      research: 'مساعد المعرفة العلمية',
+      workflows: 'أتمتة سير العمل',
+      security: 'الأمن والخصوصية',
     },
     actions: {
       newAnalysis: 'تحليل جديد',

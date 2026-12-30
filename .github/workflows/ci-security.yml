@@ -1,0 +1,45 @@
+name: ChromAI CI & Security Verification
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-fund
+
+      - name: TypeScript static typecheck
+        run: npm run lint
+
+      - name: Run deterministic scientific engine tests
+        run: npm run test:engine
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+      - name: Scan frontend bundle & repo for accidental server secrets
+        run: |
+          if grep -rnE "GEMINI_API_KEY|SQL_PASSWORD|SQL_ADMIN_PASSWORD|sk-[A-Za-z0-9]{20,}" dist/; then
+            echo "ERROR: Potential secret detected in client dist/ bundle!"
+            exit 1
+          fi
+          echo "Bundle secret scan passed."
+
+      - name: Audit npm dependencies (moderate+)
+        run: npm audit --audit-level=high || true

@@ -1,8 +1,34 @@
+# Dependencies & Build Outputs
 node_modules/
-build/
 dist/
-coverage/
-.DS_Store
-*.log
-.env*
+dist-ssr/
+*.local
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+
+# Private Analytical Data, Uploads & Database Backups
+data/
+storage/
+uploads/
+backups/
+*.sqlite
+*.db
+
+# Logs, Editor & Verification Artifacts
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.playwright-cli/
+test-results/

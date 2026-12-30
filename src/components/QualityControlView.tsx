@@ -1,10 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { apiFetch } from '../lib/apiClient';
 import {
   Activity,
   AlertTriangle,
+  Brain,
   CheckCircle2,
   Download,
   Image as ImageIcon,
+  Loader2,
   Plus,
   ShieldAlert,
   Trash2,
@@ -15,11 +18,22 @@ import { Language } from '../i18n/translations';
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from '../utils/chartExport';
 import { InfoTooltip } from './InfoTooltip';
 
+interface AiQcInvestigation {
+  whatChanged: string;
+  whenItChanged: string;
+  contributingRuns: string[];
+  possibleCauses: string[];
+  analystVerificationChecklist: string[];
+  reviewDisclaimer: string;
+}
+
 interface QualityControlViewProps {
   language: Language;
   measurements: QcMeasurement[];
   onChangeMeasurements: (next: QcMeasurement[]) => void;
   activeProcessed: ProcessedChromatogram;
+  aiDataAuthorized?: boolean;
+  onToggleAiDataAuthorized?: (next: boolean) => void;
   onNotify?: (variant: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }
 
@@ -28,6 +42,8 @@ export const QualityControlView: React.FC<QualityControlViewProps> = ({
   measurements,
   onChangeMeasurements,
   activeProcessed,
+  aiDataAuthorized = false,
+  onToggleAiDataAuthorized,
   onNotify,
 }) => {
   const [chartType, setChartType] = useState<'levey-jennings' | 'shewhart'>('levey-jennings');
@@ -39,6 +55,9 @@ export const QualityControlView: React.FC<QualityControlViewProps> = ({
   const [newValue, setNewValue] = useState<string>('');
   const [newNotes, setNewNotes] = useState<string>('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [aiQcResult, setAiQcResult] = useState<AiQcInvestigation | null>(null);
+  const [aiQcLoading, setAiQcLoading] = useState(false);
+  const [aiQcError, setAiQcError] = useState<string | null>(null);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -51,6 +70,70 @@ export const QualityControlView: React.FC<QualityControlViewProps> = ({
     () => evaluateQcSeries(measurements, targetMeanOverride, targetSdOverride),
     [measurements, targetMeanOverride, targetSdOverride]
   );
+
+  // Linear drift trend across recent runs (units per run)
+  const driftSlopePerRun = useMemo(() => {
+    const pts = qcResult.points;
+    if (pts.length < 3) return 0;
+    const n = pts.length;
+    const mx = (n - 1) / 2;
+    const my = pts.reduce((s, p) => s + p.value, 0) / n;
+    let num = 0;
+    let den = 0;
+    pts.forEach((p, idx) => {
+      num += (idx - mx) * (p.value - my);
+      den += (idx - mx) ** 2;
+    });
+    return den > 0 ? num / den : 0;
+  }, [qcResult.points]);
+
+  const handleRunAiQcInvestigation = async () => {
+    if (!aiDataAuthorized) {
+      setAiQcError(
+        language === 'ar'
+          ? 'يرجى تفعيل موافقة مشاركة بيانات ضبط الجودة مع الذكاء الاصطناعي أولاً.'
+          : 'Please authorize sharing QC run statistics with Gemini AI before requesting investigation.'
+      );
+      return;
+    }
+    setAiQcLoading(true);
+    setAiQcError(null);
+    try {
+      const res = await apiFetch('/api/ai/qc-assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language,
+          userAuthorizedDataShare: true,
+          qcContext: {
+            overallStatus: qcResult.overallStatus,
+            targetMean: qcResult.targetMean,
+            targetSd: qcResult.targetSd,
+            measuredMean: qcResult.measuredMean,
+            measuredSd: qcResult.measuredSd,
+            cvPercent: qcResult.cvPercent,
+            driftSlopePerRun: Number(driftSlopePerRun.toFixed(4)),
+            violations: qcResult.violations,
+            recentPoints: qcResult.points.map((p) => ({
+              runLabel: p.runLabel,
+              value: p.value,
+              zScore: Number(p.zScore.toFixed(2)),
+              status: p.status,
+              triggeredRules: p.triggeredRules,
+              notes: p.notes,
+            })),
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI QC Assistant failed');
+      setAiQcResult(data);
+    } catch (err) {
+      setAiQcError(err instanceof Error ? err.message : 'AI QC investigation failed');
+    } finally {
+      setAiQcLoading(false);
+    }
+  };
 
   const handleAddPoint = (e: React.FormEvent) => {
     e.preventDefault();
@@ -637,6 +720,102 @@ export const QualityControlView: React.FC<QualityControlViewProps> = ({
             </table>
           </div>
         </div>
+      </div>
+
+      {/* MODULE 5: AI QUALITY CONTROL ASSISTANT & DRIFT INTELLIGENCE */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-1.5">
+              <Brain className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              {language === 'ar'
+                ? 'مساعد ضبط الجودة الذكي (تحقيق الانحراف وقواعد Westgard)'
+                : 'AI Quality Control Intelligence Assistant'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {language === 'ar'
+                ? 'يحلل ما الذي تغيّر، متى تغيّر، وأي التشغيلات ساهمت — دون الموافقة أو الرفض التلقائي لنتائج المختبر.'
+                : 'Explains what changed, when drift/shifts started, contributing runs, plausible causes, and analyst verification checks. Never auto-approves or rejects results.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+              Linear Drift: {driftSlopePerRun >= 0 ? '+' : ''}
+              {driftSlopePerRun.toFixed(3)} / run
+            </span>
+            {onToggleAiDataAuthorized && (
+              <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aiDataAuthorized}
+                  onChange={(e) => onToggleAiDataAuthorized(e.target.checked)}
+                  className="accent-blue-700"
+                />
+                <span>{language === 'ar' ? 'تفويض مشاركة QC' : 'Authorize QC AI'}</span>
+              </label>
+            )}
+            <button
+              type="button"
+              disabled={aiQcLoading}
+              onClick={handleRunAiQcInvestigation}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md whitespace-nowrap"
+            >
+              {aiQcLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Brain className="w-3.5 h-3.5" />}
+              {language === 'ar' ? 'تحليل اتجاه QC بالذكاء الاصطناعي' : 'Investigate QC Trends with AI'}
+            </button>
+          </div>
+        </div>
+
+        {aiQcError && (
+          <div className="p-3 rounded border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300">
+            {aiQcError}
+          </div>
+        )}
+
+        {aiQcResult ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-3">
+              <div className="p-3 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">What Changed</div>
+                <p className="text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">{aiQcResult.whatChanged}</p>
+              </div>
+              <div className="p-3 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">When & Contributing Runs</div>
+                <p className="text-slate-600 dark:text-slate-300 mt-1">{aiQcResult.whenItChanged}</p>
+                <div className="mt-1.5 font-mono text-[11px] text-blue-700 dark:text-blue-400">
+                  {aiQcResult.contributingRuns.join(' · ')}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div className="p-3 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">Plausible Analytical Causes</div>
+                <ul className="list-disc ps-4 mt-1 space-y-1 text-slate-600 dark:text-slate-300">
+                  {aiQcResult.possibleCauses.map((c, i) => (
+                    <li key={i}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-3 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">Analyst Verification Checklist</div>
+                <ul className="list-disc ps-4 mt-1 space-y-1 text-slate-600 dark:text-slate-300">
+                  {aiQcResult.analystVerificationChecklist.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+            <div className="md:col-span-2 p-2.5 rounded border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/20 text-[11px] text-amber-900 dark:text-amber-200">
+              {aiQcResult.reviewDisclaimer}
+            </div>
+          </div>
+        ) : (
+          <div className="text-xs text-slate-500">
+            {language === 'ar'
+              ? 'اضغط على "تحليل اتجاه QC بالذكاء الاصطناعي" للحصول على تفسير منهجي لقواعد Westgard وقائمة تحقق للتحقيق المخبري.'
+              : 'Click "Investigate QC Trends with AI" to generate a structured shift/drift explanation and analyst verification checklist grounded in your active QC points.'}
+          </div>
+        )}
       </div>
     </div>
   );

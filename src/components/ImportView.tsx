@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from '../lib/apiClient';
 import { AlertTriangle, FileSpreadsheet, Image as ImageIcon, Loader2, Upload } from 'lucide-react';
 import {
   extractTraceFromTable,
@@ -181,7 +182,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
 
       setVisionLoading(true);
       try {
-        const resp = await fetch('/api/ai/digitize-image', {
+        const resp = await apiFetch('/api/ai/digitize-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
