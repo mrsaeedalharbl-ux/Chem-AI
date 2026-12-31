@@ -1,3 +1,23 @@
+/**
+ * @module peakEngine
+ * @description Chromatographic peak detection, candidate classification, USP/EP geometry metrics, and numerical integration.
+ *
+ * Key Equations & Metrics:
+ * - **Signal-to-Noise Ratio (SNR)**: `SNR = H / sigma_noise`, where `H` is baseline-corrected apex height
+ *   and `sigma_noise` is robust MAD/windowed baseline noise (units: detector counts).
+ * - **Topographic Prominence**: Vertical height above the higher of the two lowest valleys bounding the apex.
+ * - **USP Tailing Factor (`Tf`)**: `Tf = W_0.05 / (2 * f)`, measured at 5% peak height (`f` = front half-width).
+ * - **Asymmetry Factor (`As`)**: `As = b / a` measured at 10% peak height.
+ * - **Theoretical Plates (`N`)**: `N = 5.54 * (t_R / FWHM)^2` (USP half-height Gaussian approximation).
+ * - **USP Resolution (`Rs`)**: `Rs = 1.18 * (t_R2 - t_R1) / (FWHM_1 + FWHM_2)`.
+ * - **Area Integration**: Composite trapezoidal rule over `[t_start, t_end]` supporting perpendicular drop,
+ *   valley-to-valley skim, and tangent-skim baseline modes (units: signal * timeUnit).
+ *
+ * Edge Cases & Limitations:
+ * - Time-based defaults assume minutes and auto-scale by 60x when `timeUnit === 's'`.
+ * - Severely co-eluted shoulders or detector-saturated flat tops are flagged (`overlapping`, `saturated`)
+ *   for chemist manual bound inspection; raw data is preserved unmodified.
+ */
 import {
   IntegrationMethod,
   ManualPeakOverride,

@@ -1,0 +1,24 @@
+name: Feature Request
+description: Propose a new analytical chemistry workflow, instrument parser, or SaaS capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Laboratory Workflow Need
+      description: Describe the analytical problem or lab workflow this feature solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Outline expected inputs, calculations, outputs, and permissions.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Scientific / Standards References (Optional)
+      placeholder: "e.g., USP <621>, ICH Q2(R2), ASTM E685, Westgard rules"

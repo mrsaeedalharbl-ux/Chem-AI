@@ -1,0 +1,45 @@
+# Local Development Stack for ChromAI (PostgreSQL + ChromAI Express/Vite Server)
+# Never commit real secrets to this file. Copy .env.example to .env before running.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chromai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-chromai}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:-chromai_dev_password}
+      POSTGRES_DB: ${SQL_DATABASE:-chromai}
+    ports:
+      - "5432:5432"
+    volumes:
+      - chromai_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-chromai} -d ${SQL_DATABASE:-chromai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  chromai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chromai-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SQL_HOST: postgres
+      SQL_PORT: 5432
+      SQL_USER: ${SQL_USER:-chromai}
+      SQL_PASSWORD: ${SQL_PASSWORD:-chromai_dev_password}
+      SQL_DATABASE: ${SQL_DATABASE:-chromai}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+
+volumes:
+  chromai_pgdata:

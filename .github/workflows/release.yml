@@ -1,0 +1,37 @@
+name: Release Tag Verification
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-fund || npm install --no-fund
+
+      - name: Verify typecheck, scientific suite & production build
+        run: |
+          npm run lint
+          npm run test:all-engine
+          npm run build
+
+      - name: Generate GitHub Release draft
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: true

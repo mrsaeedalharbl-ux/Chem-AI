@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   ClipboardList,
+  Clock,
   Code2,
   Compass,
   Cpu,
@@ -43,6 +44,7 @@ import {
   Settings,
   ShieldCheck,
   Sliders,
+  Star,
   Sun,
   Upload,
   Waves,
@@ -117,6 +119,8 @@ import { LabBiView } from './components/LabBiView';
 import { ApiIntegrationsView } from './components/ApiIntegrationsView';
 import { OnboardingWizardView } from './components/OnboardingWizardView';
 import { PlatformAdminView } from './components/PlatformAdminView';
+import { OwnerControlCenterView } from './components/OwnerControlCenterView';
+import { ChromatogramWorkflowBar, ContextualGuideStrip } from './components/ui/DesignSystem';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { ToastContainer, ToastItem, ToastVariant } from './components/ToastContainer';
 
@@ -170,6 +174,7 @@ const NAV_GROUPS: {
   {
     key: 'commercial',
     items: [
+      { id: 'owner-center', icon: ShieldCheck, keywords: 'owner control center saas users workspaces billing analytics audit config' },
       { id: 'organization', icon: Building2, keywords: 'organization billing plans subscription seats workspaces' },
       { id: 'portal', icon: Link2, keywords: 'customer portal sample orders share links external' },
       { id: 'bi', icon: BarChart3, keywords: 'business intelligence kpi turnaround qc rate utilization cost' },
@@ -312,6 +317,40 @@ export default function App() {
   });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [navFilter, setNavFilter] = useState('');
+  const [guideExpanded, setGuideExpanded] = useState(false);
+  const [pinnedNavs, setPinnedNavs] = useState<NavSection[]>(() => {
+    try {
+      const saved = localStorage.getItem('chromai_pinned_navs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed.slice(0, 6);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ['viewer', 'quant', 'ai'];
+  });
+  const [recentNavs, setRecentNavs] = useState<NavSection[]>(['dashboard', 'viewer', 'peaks']);
+
+  const navigateTo = useCallback((sec: NavSection) => {
+    setActiveNav(sec);
+    setGuideExpanded(false);
+    setMobileMenuOpen(false);
+    setRecentNavs((prev) => [sec, ...prev.filter((item) => item !== sec)].slice(0, 4));
+  }, []);
+
+  const togglePinnedNav = useCallback((sec: NavSection) => {
+    setPinnedNavs((prev) => {
+      const next = prev.includes(sec) ? prev.filter((item) => item !== sec) : [...prev, sec].slice(0, 6);
+      try {
+        localStorage.setItem('chromai_pinned_navs', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const t = TRANSLATIONS[language];
 
@@ -1001,16 +1040,29 @@ export default function App() {
         <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => {
-              setActiveNav('dashboard');
-              setMobileMenuOpen(false);
-            }}
-            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap flex items-center gap-1.5"
+            onClick={() => navigateTo('dashboard')}
+            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap flex items-center gap-2"
             title="ChromAI"
           >
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-slate-900 dark:bg-blue-700 text-white text-xs font-mono font-bold shrink-0">
-              CA
-            </span>
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 32 32"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0 rounded-md"
+            >
+              <rect width="32" height="32" rx="7" fill="#0F172A" />
+              <line x1="4" y1="24" x2="28" y2="24" stroke="#334155" strokeWidth="1" />
+              <path
+                d="M4 23.5 L8 23.5 C9.4 23.5 10.1 14 11.4 14 C12.7 14 13.4 23.5 14.8 23.5 L16 23.5 C17.6 23.5 18.5 7 20 7 C21.5 7 22.4 23.5 24 23.5 L28 23.5"
+                stroke="#38BDF8"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="20" cy="7" r="2" fill="#2563EB" stroke="#FFFFFF" strokeWidth="1" />
+            </svg>
             {!sidebarCollapsed && (
               <span>
                 Chrom<span className="text-blue-700 dark:text-blue-400">AI</span>
@@ -1040,9 +1092,121 @@ export default function App() {
           </button>
         </div>
 
+        {/* Sidebar Quick Module Filter */}
+        {!sidebarCollapsed && (
+          <div className="px-2.5 pt-2.5 pb-1">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={navFilter}
+                onChange={(e) => setNavFilter(e.target.value)}
+                aria-label={language === 'ar' ? 'تصفية الأدوات' : 'Filter workspace tools'}
+                placeholder={language === 'ar' ? 'تصفية الأدوات...' : 'Filter tools...'}
+                className="w-full ps-8 pe-6 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
+              />
+              {navFilter && (
+                <button
+                  type="button"
+                  onClick={() => setNavFilter('')}
+                  aria-label="Clear filter"
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <nav className="flex-1 overflow-y-auto p-2.5 space-y-3" aria-label="Main navigation">
+          {/* Pinned Favorites & Recently Used (only when expanded and not filtering) */}
+          {!sidebarCollapsed && !navFilter.trim() && pinnedNavs.length > 0 && (
+            <div className="space-y-0.5 pb-1 border-b border-slate-100 dark:border-slate-800/80">
+              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                <Star className="w-2.5 h-2.5 text-amber-500" />
+                {language === 'ar' ? 'المفضلة المثبتة' : 'Pinned Tools'}
+              </div>
+              {pinnedNavs.map((sec) => {
+                const active = activeNav === sec;
+                return (
+                  <div key={`pin-${sec}`} className="group flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo(sec)}
+                      className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1 text-xs font-medium rounded-md transition-colors truncate ${
+                        active
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <span className="truncate">{t.nav[sec]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePinnedNav(sec)}
+                      title={language === 'ar' ? 'إزالة من المفضلة' : 'Unpin'}
+                      aria-label={`Unpin ${t.nav[sec]}`}
+                      className="opacity-0 group-hover:opacity-100 p-1 text-amber-500 hover:text-slate-500 transition-opacity"
+                    >
+                      <Star className="w-3 h-3 fill-amber-400" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!sidebarCollapsed && !navFilter.trim() && recentNavs.length > 0 && (
+            <div className="space-y-0.5 pb-1 border-b border-slate-100 dark:border-slate-800/80">
+              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                <Clock className="w-2.5 h-2.5" />
+                {language === 'ar' ? 'المستخدمة مؤخراً' : 'Recent'}
+              </div>
+              <div className="flex flex-wrap gap-1 px-1.5 pt-0.5">
+                {recentNavs.slice(0, 3).map((sec) => (
+                  <button
+                    key={`rec-${sec}`}
+                    type="button"
+                    onClick={() => navigateTo(sec)}
+                    className={`px-2 py-0.5 text-[11px] rounded border transition-colors truncate max-w-full ${
+                      activeNav === sec
+                        ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                    }`}
+                  >
+                    {t.nav[sec]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {NAV_GROUPS.map((group) => {
-            const isCollapsed = collapsedGroups[group.key];
+            const isCollapsed = collapsedGroups[group.key] && !navFilter.trim();
+            const q = navFilter.trim().toLowerCase();
+            const visibleItems = group.items.filter((item) => {
+              if (item.id === 'platform-admin') {
+                if (!authUser?.permissions.canAccessPlatformAdmin) return false;
+              }
+              if (item.id === 'owner-center') {
+                const canOwner =
+                  isDemoMode ||
+                  authUser?.role === 'owner' ||
+                  authUser?.role === 'admin' ||
+                  Boolean(authUser?.permissions?.canManageOrganization);
+                if (!canOwner) return false;
+              }
+              if (!q) return true;
+              return (
+                t.nav[item.id].toLowerCase().includes(q) ||
+                item.keywords.toLowerCase().includes(q) ||
+                item.id.toLowerCase().includes(q)
+              );
+            });
+
+            if (visibleItems.length === 0) return null;
+
             return (
               <div key={group.key} className="space-y-0.5">
                 {!sidebarCollapsed && (
@@ -1063,47 +1227,54 @@ export default function App() {
                 )}
 
                 {(!isCollapsed || sidebarCollapsed) &&
-                  group.items
-                    .filter((item) => {
-                      if (item.id === 'platform-admin') {
-                        return Boolean(authUser?.permissions.canAccessPlatformAdmin);
-                      }
-                      return true;
-                    })
-                    .map((item) => {
-                      const Icon = item.icon;
+                  visibleItems.map((item) => {
+                    const Icon = item.icon;
                     const active = activeNav === item.id;
+                    const isPinned = pinnedNavs.includes(item.id);
                     const alertCount =
                       item.id === 'workflows' ? workflowNotifications.length : 0;
                     return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        title={t.nav[item.id]}
-                        aria-label={t.nav[item.id]}
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => {
-                          setActiveNav(item.id);
-                          setMobileMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center ${
-                          sidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between gap-2 px-3'
-                        } py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-50'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon className="w-4 h-4 shrink-0" />
-                          {!sidebarCollapsed && <span className="truncate">{t.nav[item.id]}</span>}
-                        </span>
-                        {!sidebarCollapsed && alertCount > 0 && (
-                          <span className="font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
-                            {alertCount}
+                      <div key={item.id} className="group flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          title={t.nav[item.id]}
+                          aria-label={t.nav[item.id]}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => navigateTo(item.id)}
+                          className={`flex-1 min-w-0 flex items-center ${
+                            sidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between gap-2 px-3'
+                          } py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {!sidebarCollapsed && <span className="truncate">{t.nav[item.id]}</span>}
                           </span>
+                          {!sidebarCollapsed && alertCount > 0 && (
+                            <span className="font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                              {alertCount}
+                            </span>
+                          )}
+                        </button>
+                        {!sidebarCollapsed && (
+                          <button
+                            type="button"
+                            onClick={() => togglePinnedNav(item.id)}
+                            title={isPinned ? 'Unpin tool' : 'Pin to favorites'}
+                            aria-label={isPinned ? `Unpin ${t.nav[item.id]}` : `Pin ${t.nav[item.id]}`}
+                            className={`p-1 rounded transition-opacity ${
+                              isPinned
+                                ? 'opacity-80 text-amber-500'
+                                : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-500'
+                            }`}
+                          >
+                            <Star className={`w-3 h-3 ${isPinned ? 'fill-amber-400' : ''}`} />
+                          </button>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
               </div>
@@ -1144,25 +1315,25 @@ export default function App() {
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Crisp Single-Row Top Header */}
-        <header className="sticky top-0 z-20 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded"
+              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap hidden sm:inline">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap hidden md:inline shrink-0">
               {t.nav[activeNav]}
             </span>
-            <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">/</span>
+            <span className="text-slate-300 dark:text-slate-700 hidden md:inline shrink-0">/</span>
             <select
               aria-label="Active chromatogram dataset"
               value={activeRaw.id}
               onChange={(e) => handleSelectDataset(e.target.value)}
-              className="max-w-[210px] sm:max-w-[320px] truncate px-2.5 py-1 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
+              className="min-w-0 w-full max-w-[140px] sm:max-w-[220px] xl:max-w-[320px] truncate px-2 sm:px-2.5 py-1 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
             >
               {datasets.map((ds) => (
                 <option key={ds.id} value={ds.id}>
@@ -1172,16 +1343,18 @@ export default function App() {
             </select>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isDemoMode ? (
               <>
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveNav('viewer');
+                    navigateTo('viewer');
                     setGuidedTourActive(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-md whitespace-nowrap"
+                  title={language === 'ar' ? 'جولة تفاعلية' : 'Guided Tour'}
+                  aria-label={language === 'ar' ? 'جولة تفاعلية' : 'Guided Tour'}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-md whitespace-nowrap"
                 >
                   <Compass className="w-3.5 h-3.5" />
                   <span className="hidden xl:inline">{language === 'ar' ? 'جولة تفاعلية' : 'Guided Tour'}</span>
@@ -1190,7 +1363,8 @@ export default function App() {
                   type="button"
                   onClick={handleResetDemoWorkspace}
                   title="Reset synthetic demo data"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-md whitespace-nowrap"
+                  aria-label={language === 'ar' ? 'إعادة ضبط التجربة' : 'Reset Demo'}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-md whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span className="hidden xl:inline">{language === 'ar' ? 'إعادة ضبط التجربة' : 'Reset Demo'}</span>
@@ -1204,7 +1378,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 rounded-md whitespace-nowrap"
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                  <span className="hidden sm:inline">{language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}</span>
                 </button>
               </>
             ) : (
@@ -1258,9 +1432,24 @@ export default function App() {
 
         {/* Active Section Viewport */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
+          <ChromatogramWorkflowBar
+            activeNav={activeNav}
+            language={language}
+            onNavigate={navigateTo}
+            peakCount={activeProcessed.peaks.length}
+          />
+          <ContextualGuideStrip
+            nav={activeNav}
+            language={language}
+            expanded={guideExpanded}
+            onToggle={() => setGuideExpanded((prev) => !prev)}
+          />
+          <div key={activeNav} className="chromai-view-enter">
           {activeNav === 'dashboard' && (
             <DashboardView
               language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
               datasets={datasets}
               activeId={activeRaw.id}
               activeProcessed={activeProcessed}
@@ -1270,9 +1459,19 @@ export default function App() {
               savedHistory={savedHistory}
               recentReports={recentReports}
               validationResults={validationResults}
+              workflowAlertCount={workflowNotifications.length}
+              lastAiSummary={lastAiSummary}
               onSelectDataset={handleSelectDataset}
               onLoadSavedRecord={handleLoadSavedRecord}
-              onNavigate={setActiveNav}
+              onNavigate={navigateTo}
+              onStartGuidedTour={() => {
+                if (isDemoMode) {
+                  navigateTo('viewer');
+                  setGuidedTourActive(true);
+                } else {
+                  navigateTo('onboarding');
+                }
+              }}
             />
           )}
 
@@ -1581,6 +1780,21 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'owner-center' && (
+            <OwnerControlCenterView
+              language={language}
+              authUser={authUser}
+              isDemoMode={isDemoMode}
+              localAuditLog={auditLog}
+              onTenantChanged={(orgId, wsId) => {
+                setActiveTenantHeaders(orgId || null, wsId || null);
+                void refreshSessionProfile();
+              }}
+              onNavigate={navigateTo}
+              onNotify={notify}
+            />
+          )}
+
           {activeNav === 'platform-admin' && (
             <PlatformAdminView language={language} onNotify={notify} />
           )}
@@ -1595,6 +1809,7 @@ export default function App() {
               onAddInstrument={handleAddInstrument}
             />
           )}
+          </div>
         </main>
         <GuidedTourOverlay
           language={language}

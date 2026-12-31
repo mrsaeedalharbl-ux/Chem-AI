@@ -3,10 +3,13 @@ import { apiFetch } from '../lib/apiClient';
 import {
   AlertCircle,
   Brain,
+  Check,
   CheckCircle2,
+  Copy,
   FlaskConical,
   GraduationCap,
   Loader2,
+  RotateCcw,
   Send,
   ShieldCheck,
   Target,
@@ -81,6 +84,28 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
   const [input, setInput] = useState(initialPrompt ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopyResponse = (msg: CopilotMessage) => {
+    const sections = [
+      msg.text,
+      msg.measuredValuesUsed?.length
+        ? `\nMeasured Values Inspected:\n- ${msg.measuredValuesUsed.join('\n- ')}`
+        : '',
+      msg.possibleCauses?.length
+        ? `\nPossible Analytical Causes:\n- ${msg.possibleCauses.join('\n- ')}`
+        : '',
+      msg.verificationExperiments?.length
+        ? `\nSuggested Verification Experiments:\n- ${msg.verificationExperiments.join('\n- ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    navigator.clipboard?.writeText(sections).then(() => {
+      setCopiedId(msg.id);
+      setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 2000);
+    });
+  };
 
   React.useEffect(() => {
     if (initialPrompt) {
@@ -422,13 +447,28 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
 
           {/* Right: Structured Copilot Conversation */}
           <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col min-h-[540px]">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-900 dark:text-slate-100">
                 {isAr ? 'جلسة التحليل والتفسير التفاعلي' : 'Evidence-Grounded Analytical Dialogue'}
               </span>
-              <span className="text-[11px] font-mono text-slate-500">
-                {isAr ? 'النتائج بالأسفل: مقاس مقابل مقترح AI' : 'Measured Data vs. AI Suggestions'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+                  {isAr ? 'مقاس مقابل مقترح AI' : 'Measured Data vs. AI Suggestions'}
+                </span>
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMessages([]);
+                      setError(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 border border-slate-200 dark:border-slate-700 rounded"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    {isAr ? 'مسح' : 'Clear'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex-1 p-4 space-y-4 overflow-y-auto max-h-[560px]">
@@ -454,23 +494,42 @@ export const AiLabCopilotView: React.FC<AiLabCopilotViewProps> = ({
                     </div>
                   ) : (
                     <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3 text-xs">
-                      <div className="flex items-center justify-between text-[11px] font-mono text-blue-700 dark:text-blue-400">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-blue-700 dark:text-blue-400">
                         <span>AI-GENERATED INTERPRETATION (REQUIRES CHEMIST REVIEW)</span>
-                        {m.citedPeakIds && m.citedPeakIds.length > 0 && (
-                          <div className="flex items-center gap-1">
-                            {m.citedPeakIds.map((pid) => (
-                              <button
-                                key={pid}
-                                type="button"
-                                onClick={() => onInspectPeak(pid)}
-                                className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 hover:underline inline-flex items-center gap-0.5"
-                              >
-                                <Target className="w-2.5 h-2.5" />
-                                {pid}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {m.citedPeakIds && m.citedPeakIds.length > 0 && (
+                            <div className="flex items-center gap-1">
+                              {m.citedPeakIds.map((pid) => (
+                                <button
+                                  key={pid}
+                                  type="button"
+                                  onClick={() => onInspectPeak(pid)}
+                                  className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 hover:underline inline-flex items-center gap-0.5"
+                                >
+                                  <Target className="w-2.5 h-2.5" />
+                                  {pid}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleCopyResponse(m)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+                          >
+                            {copiedId === m.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                {isAr ? 'تم النسخ' : 'Copied'}
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                {isAr ? 'نسخ' : 'Copy'}
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
 
                       <p className="text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">{m.text}</p>

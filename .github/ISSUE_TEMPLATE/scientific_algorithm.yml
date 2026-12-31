@@ -1,0 +1,34 @@
+name: Scientific Algorithm Discrepancy
+description: Report a peak integration, baseline, calibration, QC, or chemometrics calculation discrepancy
+title: "[Science]: "
+labels: ["scientific-engine", "needs-verification"]
+body:
+  - type: dropdown
+    id: algorithm
+    attributes:
+      label: Algorithm Area
+      options:
+        - Smoothing (Savitzky-Golay / Gaussian / Median / Moving Average)
+        - Baseline Estimation (AsLS / airPLS / Rolling Ball / Linear / Polynomial)
+        - Noise Estimation (MAD / Diff-MAD / Windowed)
+        - Peak Detection & Prominence / Classification
+        - Peak Geometry (USP Tf / As / FWHM / N / Rs)
+        - Integration (Perpendicular / Valley-to-Valley / Tangent Skim)
+        - Calibration Regression / LOD / LOQ / U95
+        - Chemometrics (PCA / PLS1 / PLS-DA / K-Means)
+        - Westgard QC Rules
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Minimal Synthetic Reproducer & Reference Result
+      description: Provide synthetic input points (no proprietary client data) and the independently calculated reference value with equations.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: ChromAI Observed Value & Processing Parameters
+    validations:
+      required: true

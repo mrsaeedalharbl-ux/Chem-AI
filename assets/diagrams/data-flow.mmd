@@ -1,0 +1,10 @@
+flowchart TD
+  RAW["Uploaded File\n(CSV, TSV, TXT, LabSolutions, XLSX, JCAMP-DX, Image/PDF)"] --> VAL["Stage 1: Data Validation\nColumn Detect · NaN/Inf · Duplicate Strategy\nMonotonic & Irregular Δt · Raw Indices Preserved"]
+  VAL --> IMM["Immutable Raw Arrays\n(raw.times, raw.signals never overwritten)"]
+  IMM --> NOISE["Stage 2: Multi-Method Noise Analysis\nAuto-Robust / Peak-Free MAD / Detrended MAD / Diff MAD"]
+  NOISE --> SMOOTH["Stage 3: Signal Denoising\nSavitzky-Golay / Gaussian / Median / Moving Avg / None\n+ 3-pt Median Over-Smoothing Guard"]
+  SMOOTH --> BASE["Stage 4: Baseline Correction\nGrid-Invariant AsLS / Adaptive Local / ModPoly / Linear / None\n+ Quiet-Window Zero-Bias Centering"]
+  BASE --> DETECT["Stage 5: Topographic Prominence & Detection\nHybrid/Relative/Absolute Thresholds · Extreme-Value Tail Guard\nMin Width / promFwhm / Min Distance / Optional 2nd-Deriv Shoulders"]
+  DETECT --> CLASS["Stage 6: 7-Class Peak Classification\nconfirmed · overlapping · low-snr · shoulder · saturated · uncertain · noise"]
+  CLASS --> INTEG["Stage 7: Integration & Metrics\nBaseline-to-Baseline · Valley-to-Valley · Tangential Skim\nRT · Area · Area% · Height · FWHM · Tf · As · N · HETP · Rs · S/N"]
+  INTEG --> OUT["Outputs & Reproducibility\nPeak Table · Calibration · QC · Audit Snapshot · CSV/XLSX/PDF · Opt-In AI Context"]

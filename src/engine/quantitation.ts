@@ -1,3 +1,21 @@
+/**
+ * @module quantitation
+ * @description Quantitative calibration regression, ICH Q2(R1)/Q2(R2) LOD/LOQ, and inverse prediction uncertainty.
+ *
+ * Key Equations:
+ * - **Weighted Least Squares (WLS)**: Minimizes `sum(w_i * (y_i - (a + b * x_i))^2)` with weights
+ *   `w_i in {1, 1/x_i, 1/x_i^2}` (guards `x = 0` for standard addition).
+ * - **Internal Standard Mode**: Uses response ratio `y_i = A_analyte / A_IS`.
+ * - **Standard Addition**: Unspiked concentration `C_0 = |intercept / slope|`.
+ * - **ICH Q2(R1) Detection/Quantitation Limits**: `LOD = 3.3 * sigma / S`, `LOQ = 10 * sigma / S`,
+ *   using explicit blank standard deviation when supplied or residual standard error `s_y/x` when `n >= 4`.
+ * - **Inverse Prediction Uncertainty (`±U95`)**:
+ *   `U95 = t_(0.975, n-2) * (s_y/x / |b|) * sqrt(1/m + 1/n + (y_0 - y_bar)^2 / (b^2 * S_xx))`.
+ *
+ * Limitations:
+ * - Assumes linear detector response over the calibrated range; extrapolated unknowns are explicitly flagged.
+ * - Requires at least 2 active calibration points for regression and >= 4 points (or blank SD) for LOD/LOQ.
+ */
 import {
   CalibrationPoint,
   CalibrationResult,

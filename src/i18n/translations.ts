@@ -31,6 +31,7 @@ export type NavSection =
   | 'bi'
   | 'developer'
   | 'onboarding'
+  | 'owner-center'
   | 'platform-admin';
 
 export const TRANSLATIONS = {
@@ -76,6 +77,7 @@ export const TRANSLATIONS = {
       bi: 'Lab Business Intelligence',
       developer: 'API & Webhooks',
       onboarding: 'Setup Assistant',
+      'owner-center': 'Owner Control Center',
       'platform-admin': 'Platform Admin',
     },
     actions: {
@@ -195,6 +197,7 @@ export const TRANSLATIONS = {
       bi: 'تحليلات أعمال المختبر BI',
       developer: 'واجهة API والويب هوك',
       onboarding: 'مساعد الإعداد الذكي',
+      'owner-center': 'مركز تحكم المالك',
       'platform-admin': 'إدارة المنصة',
     },
     actions: {

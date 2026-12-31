@@ -1,3 +1,23 @@
+/**
+ * @module signalProcessing
+ * @description Deterministic chromatographic signal conditioning, baseline estimation, and noise modeling.
+ *
+ * Key Algorithms & Equations:
+ * - **Savitzky-Golay Filtering**: Local polynomial least-squares convolution minimizing
+ *   `sum((y_i - P_k(i))^2)` over odd window `w` (`3 <= w <= 51`, polynomial order `k in {2,3}`),
+ *   preserving peak moments better than boxcar smoothing.
+ * - **Asymmetric Least Squares (AsLS, Eilers & Boelens 2005)**: Minimizes
+ *   `sum(w_i * (y_i - z_i)^2) + lambda * sum((Delta^2 z_i)^2)` with asymmetric weights
+ *   `w_i = p` if `y_i > z_i` else `1 - p`, solved via banded pentadiagonal Cholesky/Thomas solver in O(N).
+ * - **Robust Noise Estimation**:
+ *   - First-difference MAD: `sigma = 1.4826 * median(|Delta y_i - median(Delta y)|) / sqrt(2)`
+ *   - Windowed baseline MAD: selects quietest 25% of rolling segments to avoid peak-dominated noise bias.
+ *
+ * Limitations:
+ * - Excessive smoothing windows (`w > FWHM / (2 * dt)`) attenuate narrow peak heights and broaden FWHM;
+ *   `validateSmoothingParameters()` flags potential distortion when detected.
+ * - Raw input arrays are never mutated.
+ */
 import {
   BaselineMethod,
   NoiseAnalysisReport,
@@ -7,7 +27,10 @@ import {
 } from './types';
 
 /**
- * Solve linear system Ax = b via Gaussian elimination with partial pivoting.
+ * Solve dense linear system Ax = b via Gaussian elimination with partial pivoting.
+ * @param A Square coefficient matrix (n x n).
+ * @param b Right-hand side vector (length n).
+ * @returns Solution vector x; singular pivots gracefully return 0.
  */
 export function solveLinearSystem(A: number[][], b: number[]): number[] {
   const n = b.length;

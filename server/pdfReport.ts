@@ -1,3 +1,16 @@
+/**
+ * @module pdfReport
+ * @description Server-side A4 analytical chemistry PDF report generator (English LTR & Arabic RTL).
+ *
+ * Rendering & Security Design:
+ * - **Primary Renderer**: Headless Chromium (`--print-to-pdf`, no shell invocation via `execFile`) producing crisp
+ *   vector SVG chromatograms, calibration plots, peak tables, and audit logs.
+ * - **Fallback Renderer**: Pure-Node deterministic PDF binary fallback if Chromium binary is unavailable in the host image.
+ * - **Injection Prevention**: All user-supplied strings (`reportTitle`, `analystName`, `qcNotes`, `aiInterpretation`,
+ *   peak labels, audit entries) pass through strict `escapeHtml()` and `escapeCssString()` sanitizers before rendering.
+ * - **Disclaimer Integrity**: Embeds explicit software version, algorithm provenance, and non-certification disclosure
+ *   (not certified for FDA 21 CFR Part 11 or ISO/IEC 17025 without laboratory validation).
+ */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';

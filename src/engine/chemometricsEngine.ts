@@ -1,11 +1,19 @@
 /**
- * Chemometrics & Multivariate Data Science Engine
- * Real deterministic linear algebra implementations:
- * - Preprocessing: Raw, Mean-Center, Autoscale (Z-score), SNV, First Derivative
- * - PCA (Covariance Eigendecomposition via Deflated Power Iteration) + Hotelling T² & Q-Residual Outliers
- * - PLS1 Regression (NIPALS) with Leave-One-Out Cross-Validation (LOOCV) & Train/Test Split
- * - PLS-DA Classification & K-Means Clustering
- * Enforces data-sufficiency warnings and model assumption transparency.
+ * @module chemometricsEngine
+ * @description Deterministic multivariate chemometrics engine (PCA, PLS1 NIPALS, PLS-DA, K-Means).
+ *
+ * Key Equations & Algorithms:
+ * - **SNV (Standard Normal Variate)**: Row-wise normalization `x'_ij = (x_ij - mean_i) / sd_i`
+ *   to remove multiplicative scatter effects in NIR/FTIR/Raman spectra.
+ * - **PCA**: Eigendecomposition of sample covariance via deflated power iteration; computes scores `T = X * P`,
+ *   loadings `P`, Hotelling `T^2_i = sum(t_ik^2 / lambda_k)` with 95% F-distribution threshold, and Q-residuals `||e_i||^2`.
+ * - **PLS1 (NIPALS)**: Iterative latent-variable extraction maximizing `Cov(t, y)` with Leave-One-Out Cross-Validation
+ *   (LOOCV) yielding `Q^2`, `RMSEC`, `RMSECV`, optional `RMSEP`, and Variable Importance in Projection (VIP) scores.
+ * - **PLS-DA & K-Means**: Binary discriminant regression on class indicators and deterministic K-Means++ with silhouette score.
+ *
+ * Limitations:
+ * - Small sample matrices (`n < 6`) trigger explicit overfitting and data-sufficiency warnings.
+ * - Strictly linear latent-variable projections; nonlinear matrix effects require nonlinear kernels or domain transforms.
  */
 
 export type ChemometricPreprocessing =

@@ -3,6 +3,7 @@
   "appId": "1:765048747298:web:973e5f3a9da1dcf2a7e17b",
   "apiKey": "AIzaSyDyEXOgEg6ih37SJnUmc9lMzPjnGLJeIKk",
   "authDomain": "starlit-surface-r61wv.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-chromai-16ce00cd-3999-4487-b2e0-3c12b2a98576",
   "storageBucket": "starlit-surface-r61wv.firebasestorage.app",
   "messagingSenderId": "765048747298",
   "measurementId": "",

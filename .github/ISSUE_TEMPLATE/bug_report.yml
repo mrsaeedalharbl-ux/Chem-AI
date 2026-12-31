@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a reproducible software defect in ChromAI
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Never paste real laboratory secrets, API keys, or confidential customer data below.
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      options:
+        - Chromatography Viewer & Peak Engine
+        - CSV / JCAMP-DX / Image Import
+        - Quantitative Calibration & Uncertainty
+        - Spectral Intelligence (FTIR / UV-Vis / Raman / MS)
+        - Chemometrics (PCA / PLS / K-Means)
+        - Quality Control (Westgard / Levey-Jennings)
+        - Method Validation (ICH Q2)
+        - AI Laboratory Copilot
+        - LIMS / ELN / Workflows
+        - PDF Report Generation
+        - Auth / Multi-Tenant / Owner Control Center
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open module ...
+        2. Upload or select synthetic dataset ...
+        3. Adjust parameter ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Browser, OS, and Viewport
+      placeholder: "e.g., Chrome 134, macOS, 1440x900, Arabic RTL / Dark Mode"

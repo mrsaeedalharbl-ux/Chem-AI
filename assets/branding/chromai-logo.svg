@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 56" width="220" height="56" role="img" aria-label="ChromAI Logo">
+  <defs>
+    <linearGradient id="ca-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="ca-trace" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="4" width="48" height="48" rx="11" fill="url(#ca-bg)"/>
+  <line x1="10" y1="39" x2="42" y2="39" stroke="#334155" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M 10 38 C 14 38, 16 38, 18 28 C 19.5 21, 21 21, 22.5 34 C 24 38, 26 38, 28 16 C 29.5 11, 31 11, 32.5 32 C 34 38, 36 38, 38 25 C 39 22, 40.5 26, 42 38" fill="none" stroke="url(#ca-trace)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="29.5" cy="14" r="2.2" fill="#38BDF8"/>
+  <text x="62" y="34" font-family="'IBM Plex Sans', system-ui, -apple-system, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.03em" fill="#0F172A">Chrom<tspan fill="#1D4ED8">AI</tspan></text>
+  <text x="63" y="47" font-family="'IBM Plex Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.12em" fill="#64748B">ANALYTICAL LAB EDITION</text>
+</svg>

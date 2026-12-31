@@ -1,3 +1,16 @@
+/**
+ * @module authMiddleware
+ * @description Server-side authentication, multi-tenant context resolution, RBAC enforcement, and PostgreSQL RLS binding.
+ *
+ * Security Invariants:
+ * - **Authentication Sources**: Supports HttpOnly `chromai_session` cookies (SHA-256 hashed in PostgreSQL),
+ *   Firebase ID Tokens (`Authorization: Bearer <jwt>`), and scoped Workspace API keys (`x-api-key` / `Bearer cai_*`).
+ * - **Cookie Flags**: Always `HttpOnly; Path=/`; adds `SameSite=None; Secure; Partitioned` over HTTPS/production.
+ * - **Tenant Isolation**: `X-Organization-Id` and `X-Workspace-Id` headers are honored ONLY after verifying
+ *   active membership in `organization_members` / `workspace_members`. Unverified headers are ignored.
+ * - **Fail-Closed RBAC**: Route guards verify explicit permissions (`RolePermissions`) and return `401`/`403` on denial.
+ * - **AI Consent Default**: Newly provisioned users default to `ai_consents.enabled = false` (explicit opt-in required).
+ */
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';

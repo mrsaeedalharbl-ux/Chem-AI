@@ -1,0 +1,12 @@
+flowchart TB
+  REQ["Incoming API Request"] --> HDR["Security Headers & Rate Limiter\n(HSTS, nosniff, no-store, IP/User Limits)"]
+  HDR --> AUTH["Authentication Middleware\nFirebase ID Token OR scrypt + TOTP Session\nRevocable auth_sessions Table"]
+  AUTH --> TENANT["Tenant & Organization Scope Resolution\nServer-Verified owner_user_id + org_id + workspace_id"]
+  TENANT --> RBAC["7-Role RBAC Permission Matrix\nOwner · Lab Admin · QA Manager · Reviewer · Analyst · Customer · Support"]
+  RBAC --> RLS["PostgreSQL Row-Level Security (RLS)\n0001_rls_policies.sql & 0002_v5_commercial_saas_rls.sql"]
+  RBAC --> CONSENT{"AI Request?"}
+  CONSENT -->|"Yes"| CHECK["Server-Persisted Per-Category Consent\nDefault OFF -> HTTP 403 if Disabled"]
+  CHECK --> REDACT["PII Redaction & Payload Minimization\nBefore Server-Only Gemini Call"]
+  RBAC --> FILE{"File Download?"}
+  FILE -->|"Yes"| SIGN["HMAC-SHA256 Signed URL (3-Min TTL)\nOwner & Path-Traversal Verified"]
+  RLS --> AUDIT["Append-Only SHA-256 Hash-Chained Audit Log\nActor · Role · Before/After · Algorithm Version"]

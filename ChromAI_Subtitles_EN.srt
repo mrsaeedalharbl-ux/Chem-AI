@@ -1,0 +1,67 @@
+1
+00:00:00,350 --> 00:00:08,098
+In every analytical laboratory, the story begins with rich signals from chromatography and spectroscopy.
+
+2
+00:00:08,098 --> 00:00:16,034
+Yet turning raw traces into trustworthy results slows down across disconnected files and drifting baselines,
+
+3
+00:00:16,034 --> 00:00:22,459
+along with repetitive manual spreadsheets and time-consuming scientific reports.
+
+4
+00:00:23,259 --> 00:00:27,532
+Meet ChromAI — AI Lab Edition.
+
+5
+00:00:27,532 --> 00:00:37,007
+An integrated scientific platform for analytical chemists, QC teams, researchers, and lab managers,
+
+6
+00:00:37,007 --> 00:00:45,274
+unifying processing, quantitation, statistical QC, and opt-in AI in one bilingual workspace.
+
+7
+00:00:46,074 --> 00:00:54,609
+Every run starts by importing CSV or JCAMP-DX files while keeping raw detector traces unmodified.
+
+8
+00:00:54,609 --> 00:01:05,923
+ChromAI denoises signals, removes AsLS baseline drift, and audits accepted vs. rejected peak candidates.
+
+9
+00:01:05,923 --> 00:01:16,046
+It computes USP tailing factor, theoretical plates, and resolution—with smooth manual integration bounds.
+
+10
+00:01:16,846 --> 00:01:31,082
+Move directly to unweighted or weighted calibration curves with ICH LOD/LOQ, ±U95 uncertainty, and recovery.
+
+11
+00:01:31,082 --> 00:01:44,933
+Explore FTIR, UV-Vis, and Raman spectra, PCA/PLS chemometrics, and Levey-Jennings charts with Westgard rules.
+
+12
+00:01:45,733 --> 00:01:57,949
+The AI Laboratory Copilot operates only with explicit consent, strictly grounded in your computed metrics.
+
+13
+00:01:57,949 --> 00:02:09,326
+It explains tailing or overlap and suggests verification steps—supporting reasoning while the chemist decides.
+
+14
+00:02:10,126 --> 00:02:23,201
+Engineered with multi-tenant isolation, role-based access, hash-chained audits, and bilingual A4 PDF reports.
+
+15
+00:02:23,201 --> 00:02:33,661
+With full transparency, critical release decisions and formal validation always remain with the laboratory.
+
+16
+00:02:34,461 --> 00:02:40,381
+Explore a smarter, more structured way to work with analytical data.
+
+17
+00:02:40,381 --> 00:02:49,853
+Try ChromAI today in Safe Synthetic Demo Mode—where scientific precision meets modern clarity.

@@ -1,0 +1,31 @@
+flowchart LR
+  subgraph Client["Frontend SPA (React 19 + Vite + Tailwind v4)"]
+    UI["31 Laboratory Views\nEN LTR / AR RTL · Light & Dark"]
+    DSP["Deterministic Scientific Engine\n(src/engine/*)\nChromatography · Quant · Spectral\nChemometrics · QC · DoE · ICH Q2"]
+    UI <--> DSP
+  end
+
+  subgraph Server["Express Backend (server.ts + appFactory.ts + v5 Routers)"]
+    API["REST API + OpenAPI 3.1\n(/api/* & /api/v1/*)"]
+    AUTH["Dual Auth & RBAC\nFirebase Admin + scrypt/TOTP\nHttpOnly Cookie / Bearer"]
+    PDF["Vector A4 PDF Engine\n(pdfReport.ts / platformGuidePdf.ts)"]
+    HOOKS["HMAC-SHA256 Webhooks\n(webhookDispatcher.ts)"]
+    AI_GW["Opt-In Gemini Gateway\nPII Redaction + Consent Guard"]
+  end
+
+  subgraph Data["Persistence & External Services"]
+    PG[("PostgreSQL (Cloud SQL)\n32 Tables · Drizzle ORM\nRLS Tenant Isolation")]
+    VAULT[("Private File Vault\nstorage/private/\n3-Min Signed URLs")]
+    GEMINI["Google Gemini API\n(@google/genai)\nServer-Side Only"]
+  end
+
+  UI -->|"HTTPS JSON / Bearer"| API
+  API --> AUTH
+  AUTH --> PG
+  API --> PG
+  API --> VAULT
+  API --> PDF
+  PDF --> VAULT
+  API --> HOOKS
+  API --> AI_GW
+  AI_GW -->|"Consent Verified + Redacted"| GEMINI
