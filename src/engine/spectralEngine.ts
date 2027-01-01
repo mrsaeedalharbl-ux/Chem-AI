@@ -123,40 +123,61 @@ export function processSpectrum(
   raw: RawSpectrum,
   params: SpectralProcessingParams = DEFAULT_SPECTRAL_PARAMS
 ): ProcessedSpectrum {
-  const n = raw.x.length;
+  const pairLen = Math.min(raw.x.length, raw.y.length);
+  const cleanX: number[] = [];
+  const cleanY: number[] = [];
+  for (let i = 0; i < pairLen; i++) {
+    if (Number.isFinite(raw.x[i]) && Number.isFinite(raw.y[i])) {
+      cleanX.push(raw.x[i]);
+      cleanY.push(raw.y[i]);
+    }
+  }
+  const sanitizedRaw: RawSpectrum =
+    cleanX.length === raw.x.length && cleanY.length === raw.y.length
+      ? raw
+      : { ...raw, x: cleanX, y: cleanY };
+
+  const n = sanitizedRaw.x.length;
   if (n < 5) {
-    return { raw, smoothed: [...raw.y], baseline: raw.y.map(() => 0), corrected: [...raw.y], noiseRms: 0, peaks: [] };
+    return {
+      raw: sanitizedRaw,
+      smoothed: [...sanitizedRaw.y],
+      baseline: sanitizedRaw.y.map(() => 0),
+      corrected: [...sanitizedRaw.y],
+      noiseRms: 0,
+      peaks: [],
+    };
   }
 
-  if (raw.isStickSpectrum) {
+  if (sanitizedRaw.isStickSpectrum) {
     // Mass Spectrometry stick spectrum — no continuous smoothing or AsLS baseline
-    const maxY = Math.max(...raw.y, 1);
+    const maxY = Math.max(...sanitizedRaw.y, 1);
     const minHeight = (params.prominencePercent / 100) * maxY;
     const peaks: SpectralPeak[] = [];
-    raw.x.forEach((mz, i) => {
-      if (raw.y[i] >= minHeight) {
+    sanitizedRaw.x.forEach((mz, i) => {
+      if (sanitizedRaw.y[i] >= minHeight) {
         peaks.push({
           id: `M${peaks.length + 1}`,
           x: mz,
-          y: raw.y[i],
-          rawY: raw.y[i],
-          snr: raw.y[i] / Math.max(maxY * 0.005, 0.1),
+          y: sanitizedRaw.y[i],
+          rawY: sanitizedRaw.y[i],
+          snr: sanitizedRaw.y[i] / Math.max(maxY * 0.005, 0.1),
           regionHint: lookupSpectralRegion('MS', mz),
         });
       }
     });
     return {
-      raw,
-      smoothed: [...raw.y],
-      baseline: raw.y.map(() => 0),
-      corrected: [...raw.y],
+      raw: sanitizedRaw,
+      smoothed: [...sanitizedRaw.y],
+      baseline: sanitizedRaw.y.map(() => 0),
+      corrected: [...sanitizedRaw.y],
       noiseRms: 0,
       peaks: peaks.sort((a, b) => b.y - a.y).slice(0, 20).sort((a, b) => a.x - b.x),
     };
   }
 
   const win = params.smoothWindow >= 5 ? (params.smoothWindow % 2 === 1 ? params.smoothWindow : params.smoothWindow + 1) : 1;
-  const smoothed = win >= 5 ? savitzkyGolay(raw.y, win, 2) : [...raw.y];
+  const smoothed = win >= 5 ? savitzkyGolay(sanitizedRaw.y, win, 2) : [...sanitizedRaw.y];
   const baseline = params.applyBaseline
     ? asymmetricLeastSquaresBaseline(smoothed, params.alsLambda, 0.005, 10)
     : smoothed.map(() => 0);
@@ -176,33 +197,33 @@ export function processSpectrum(
       val >= corrected[i + 2]
     ) {
       // Avoid duplicate adjacent shoulders within 2% of X span
-      const xSpan = Math.abs(raw.x[n - 1] - raw.x[0]);
+      const xSpan = Math.abs(sanitizedRaw.x[n - 1] - sanitizedRaw.x[0]);
       const prev = peaks[peaks.length - 1];
-      if (prev && Math.abs(raw.x[i] - prev.x) < xSpan * 0.015) {
+      if (prev && Math.abs(sanitizedRaw.x[i] - prev.x) < xSpan * 0.015) {
         if (val > prev.y) {
           peaks[peaks.length - 1] = {
             ...prev,
-            x: raw.x[i],
+            x: sanitizedRaw.x[i],
             y: val,
-            rawY: raw.y[i],
+            rawY: sanitizedRaw.y[i],
             snr: val / noiseRms,
-            regionHint: lookupSpectralRegion(raw.technique, raw.x[i]),
+            regionHint: lookupSpectralRegion(sanitizedRaw.technique, sanitizedRaw.x[i]),
           };
         }
         continue;
       }
       peaks.push({
         id: `S${peaks.length + 1}`,
-        x: raw.x[i],
+        x: sanitizedRaw.x[i],
         y: val,
-        rawY: raw.y[i],
+        rawY: sanitizedRaw.y[i],
         snr: val / noiseRms,
-        regionHint: lookupSpectralRegion(raw.technique, raw.x[i]),
+        regionHint: lookupSpectralRegion(sanitizedRaw.technique, sanitizedRaw.x[i]),
       });
     }
   }
 
-  return { raw, smoothed, baseline, corrected, noiseRms, peaks };
+  return { raw: sanitizedRaw, smoothed, baseline, corrected, noiseRms, peaks };
 }
 
 function resampleOnGrid(x: number[], y: number[], grid: number[]): number[] {
@@ -233,12 +254,13 @@ export function matchSpectrumAgainstLibrary(
   library: RawSpectrum[]
 ): ReferenceSpectrumMatch[] {
   const candidates = library.filter((ref) => ref.technique === processed.raw.technique);
-  if (!candidates.length) return [];
+  if (!candidates.length || processed.raw.x.length < 2 || processed.corrected.length < 2) return [];
 
   const qX = processed.raw.x;
   const qY = processed.corrected;
   const xMin = Math.min(...qX);
   const xMax = Math.max(...qX);
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) return [];
   const gridSize = 200;
   const grid = Array.from({ length: gridSize }, (_, i) => xMin + (i / (gridSize - 1)) * (xMax - xMin));
 
@@ -651,17 +673,21 @@ export function parseSpectrumCsv(
   fileName: string,
   technique: SpectralTechnique
 ): RawSpectrum | null {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const x: number[] = [];
-  const y: number[] = [];
+  const cleanedText = text.replace(/^\uFEFF/, '');
+  const lines = cleanedText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const pairs: { x: number; y: number }[] = [];
   for (const line of lines) {
-    const parts = line.split(/[,\t;]+/).map((p) => Number(p.trim()));
+    const rawParts = /[,\t;]/.test(line) ? line.split(/[,\t;]+/) : line.split(/\s+/);
+    const parts = rawParts.map((p) => Number(p.trim().replace(/^"|"$/g, '')));
     if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-      x.push(parts[0]);
-      y.push(parts[1]);
+      pairs.push({ x: parts[0], y: parts[1] });
     }
   }
-  if (x.length < 5) return null;
+  if (pairs.length < 5) return null;
+  // Normalize to ascending X order (FTIR descending 4000->400 is preserved visually via invertX=true)
+  pairs.sort((a, b) => a.x - b.x);
+  const x = pairs.map((p) => p.x);
+  const y = pairs.map((p) => p.y);
   const xMeta: Record<SpectralTechnique, { xLabel: string; xUnit: string; yLabel: string; yUnit: string; invertX?: boolean; isStick?: boolean }> = {
     FTIR: { xLabel: 'Wavenumber', xUnit: 'cm⁻¹', yLabel: 'Absorbance', yUnit: 'AU', invertX: true },
     'UV-Vis': { xLabel: 'Wavelength', xUnit: 'nm', yLabel: 'Absorbance', yUnit: 'AU' },

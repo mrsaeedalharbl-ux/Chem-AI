@@ -42,6 +42,7 @@ import {
 } from './saasPaymentProvider.ts';
 import {
   CHROMAI_SOFTWARE_VERSION,
+  createRateLimiter,
   RbacRole,
   sha256Hex,
   VALID_RBAC_ROLES,
@@ -164,8 +165,19 @@ export async function getOrgSubscriptionAndUsage(organizationId: string): Promis
   return { subscription: subRow ?? null, plan: planRow ?? null, limits, usage, warnings };
 }
 
-export function createV5OrgBillingRouter(): express.Router {
+export function createV5OrgBillingRouter(options?: {
+  disableRateLimits?: boolean;
+}): express.Router {
   const router = express.Router();
+  const passThrough: express.RequestHandler = (_req, _res, next) => next();
+  const publicFormRateLimit = options?.disableRateLimits
+    ? passThrough
+    : createRateLimiter({
+        bucketName: 'public_sales_inquiry',
+        windowMs: 15 * 60 * 1000,
+        maxRequests: 15,
+        message: 'Too many inquiry submissions. Please wait a few minutes and try again.',
+      });
 
   // =========================================================================
   // PUBLIC PRICING & COMMERCIAL SALES REQUESTS (NO PRIVATE LAB DATA)
@@ -191,7 +203,7 @@ export function createV5OrgBillingRouter(): express.Router {
     }
   });
 
-  router.post('/public/sales-inquiry', async (req, res) => {
+  router.post('/public/sales-inquiry', publicFormRateLimit, async (req, res) => {
     try {
       const { organizationName, contactName, contactEmail, planInterest, labCount, message } =
         req.body ?? {};

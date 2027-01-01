@@ -190,11 +190,12 @@ export function computeCalibration(
 
   // Compute standardized residuals and statistical outlier flags (|z_res| > 2.0 when n >= 4, or > 15% back-calc error)
   const outliers: CalibrationResult['outliers'] = [];
-  const residuals = rawResiduals.map((r) => {
-    // Leave-one-out / leverage-adjusted standardized residual approximation
+  const residuals = rawResiduals.map((r, idx) => {
+    // Weighted leverage h_i = w_i * (1 / sumW + (x_i - meanX)^2 / Sxx)
+    const wi = data[idx]?.w ?? 1;
     const h =
-      data.length > 2 && sxx > 1e-18
-        ? 1 / data.length + ((r.concentration - meanX) ** 2) / sxx
+      data.length > 2 && sxx > 1e-18 && sumW > 1e-18
+        ? wi * (1 / sumW + ((r.concentration - meanX) ** 2) / sxx)
         : 0;
     const denom = standardErrorY * Math.sqrt(Math.max(1 - Math.min(h, 0.92), 0.08));
     const standardizedResidual = denom > 1e-12 ? r.residual / denom : 0;
@@ -333,9 +334,22 @@ export function quantifyUnknowns(
       };
     }
 
+    if (!Number.isFinite(u.response)) {
+      return {
+        id: u.id,
+        name: u.name,
+        calculatedConcentration: null,
+        uncertainty95: null,
+        recoveryPercent: null,
+        recoveryPass: null,
+        withinCalibrationRange: false,
+        warning: 'Unknown sample response must be a finite numeric value.',
+      };
+    }
+
     if (
       calibration.method === 'internal-standard' &&
-      (!u.internalStdResponse || u.internalStdResponse <= 0)
+      (!u.internalStdResponse || !Number.isFinite(u.internalStdResponse) || u.internalStdResponse <= 0)
     ) {
       return {
         id: u.id,

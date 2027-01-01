@@ -1,7 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../lib/apiClient';
+import { SpectralContextSnapshot } from '../types/copilot';
 import {
   AlertTriangle,
+  Atom,
   Brain,
   Download,
   FileSpreadsheet,
@@ -10,8 +12,8 @@ import {
   RotateCcw,
   Search,
   Upload,
-  Waves,
 } from 'lucide-react';
+import { SpectraWaveIcon } from './ui/ScientificIcons';
 import {
   buildReferenceSpectralLibrary,
   buildSampleSpectra,
@@ -30,6 +32,8 @@ interface SpectralIntelligenceViewProps {
   language: Language;
   aiDataAuthorized: boolean;
   onToggleAiDataAuthorized: (next: boolean) => void;
+  onInspectCompoundInExplorer?: (query: string) => void;
+  onActiveSpectrumChange?: (snapshot: SpectralContextSnapshot) => void;
   onNotify?: (variant: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }
 
@@ -45,6 +49,8 @@ export const SpectralIntelligenceView: React.FC<SpectralIntelligenceViewProps> =
   language,
   aiDataAuthorized,
   onToggleAiDataAuthorized,
+  onInspectCompoundInExplorer,
+  onActiveSpectrumChange,
   onNotify,
 }) => {
   const isAr = language === 'ar';
@@ -73,6 +79,27 @@ export const SpectralIntelligenceView: React.FC<SpectralIntelligenceViewProps> =
     () => matchSpectrumAgainstLibrary(processed, referenceLibrary),
     [processed, referenceLibrary]
   );
+
+  useEffect(() => {
+    if (!onActiveSpectrumChange || !activeRaw) return;
+    const topMatch = matches[0]
+      ? { name: matches[0].name, score: Number((matches[0].cosineScore * 100).toFixed(1)) }
+      : null;
+    onActiveSpectrumChange({
+      spectrumId: activeRaw.id,
+      name: activeRaw.name,
+      technique: activeRaw.technique,
+      xUnit: activeRaw.xUnit,
+      yUnit: activeRaw.yUnit,
+      peakCount: processed.peaks.length,
+      majorPeaks: processed.peaks.slice(0, 8).map((p) => ({
+        position: Number(p.x.toFixed(1)),
+        intensity: Number(p.y.toFixed(3)),
+        assignment: p.regionHint || undefined,
+      })),
+      topLibraryMatch: topMatch,
+    });
+  }, [onActiveSpectrumChange, activeRaw, processed, matches]);
 
   const compareRef = useMemo(
     () => referenceLibrary.find((r) => r.id === compareRefId && r.technique === activeRaw.technique) ?? null,
@@ -226,15 +253,19 @@ export const SpectralIntelligenceView: React.FC<SpectralIntelligenceViewProps> =
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            FTIR · UV-Vis · Raman · Mass Spectrometry · NMR (Planned Module)
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 mt-0.5 flex items-center gap-2">
-            <Waves className="w-5 h-5 text-blue-700 dark:text-blue-400" />
-            {isAr ? 'الذكاء الطيفي (Spectral Intelligence)' : 'AI Spectral Intelligence'}
-          </h1>
+      <div className="flex flex-wrap items-end justify-between gap-3 pb-4 border-b border-[#dce4ee] dark:border-slate-800">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[#0B1526] text-teal-400 dark:bg-teal-950/70 dark:text-teal-300 border border-[#1D3252] dark:border-teal-900/60 flex items-center justify-center shrink-0 mt-0.5">
+            <SpectraWaveIcon className="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              FTIR · UV-Vis · Raman · Mass Spectrometry · Spectral Library Matching
+            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 mt-0.5">
+              {isAr ? 'الذكاء الطيفي (Spectral Intelligence)' : 'Spectral Intelligence Workspace'}
+            </h1>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -589,13 +620,29 @@ export const SpectralIntelligenceView: React.FC<SpectralIntelligenceViewProps> =
                   <div className="text-[10px] text-slate-500">
                     r={m.pearsonR.toFixed(3)} · {m.matchedPeaksCount}/{m.totalRefPeaks} peaks
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setCompareRefId(m.referenceId)}
-                    className="text-[10px] text-blue-700 dark:text-blue-400 hover:underline mt-0.5"
-                  >
-                    Overlay on plot
-                  </button>
+                  <div className="flex items-center justify-end gap-2 mt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCompareRefId(m.referenceId)}
+                      className="text-[10px] text-blue-700 dark:text-blue-400 hover:underline"
+                    >
+                      Overlay on plot
+                    </button>
+                    {onInspectCompoundInExplorer && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectCompoundInExplorer(
+                            m.name.replace(/\s*\([^)]*\)/g, '').replace(/\s*[-—].*$/, '').trim()
+                          )
+                        }
+                        className="inline-flex items-center gap-0.5 text-[10px] text-cyan-700 dark:text-cyan-400 hover:underline"
+                      >
+                        <Atom className="w-2.5 h-2.5" />
+                        {isAr ? 'استكشاف 3D' : '3D Structure'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

@@ -21,6 +21,7 @@ import {
 import { Language } from '../i18n/translations';
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from '../utils/chartExport';
 import { InfoTooltip } from './InfoTooltip';
+import { CalibrationCurveIcon } from './ui/ScientificIcons';
 
 interface QuantitativeViewProps {
   language: Language;
@@ -186,18 +187,26 @@ export const QuantitativeView: React.FC<QuantitativeViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
-            {language === 'ar'
-              ? 'التحليل الكمي ومنحنيات المعايرة'
-              : 'Quantitative Analysis & Calibration Curves'}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            {language === 'ar'
-              ? 'المعيار الخارجي والداخلي والإضافة القياسية، الانحدار الموزون، كشف القيم الشاذة، الارتياب التحليلي (±U95)، ومؤشرات ضبط الجودة.'
-              : 'External/Internal Standard, Standard Addition, Linear & Weighted Regression (1/x, 1/x²), Outlier Detection, Analytical Uncertainty (±U95), and ICH Q2(R1) LOD/LOQ.'}
-          </p>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#dce4ee] dark:border-slate-800 pb-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[#0B1526] text-sky-400 dark:bg-sky-950/70 dark:text-sky-300 border border-[#1D3252] dark:border-sky-900/60 flex items-center justify-center shrink-0 mt-0.5">
+            <CalibrationCurveIcon className="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              ICH Q2(R1) · Weighted Regression (1/x, 1/x²) · ±U95 Uncertainty
+            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 mt-0.5">
+              {language === 'ar'
+                ? 'التحليل الكمي ومنحنيات المعايرة'
+                : 'Quantitative Analysis & Calibration Curves'}
+            </h1>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
+              {language === 'ar'
+                ? 'المعيار الخارجي والداخلي والإضافة القياسية، الانحدار الموزون، كشف القيم الشاذة، الارتياب التحليلي (±U95)، ومؤشرات ضبط الجودة.'
+                : 'External/Internal Standard, Standard Addition, Linear & Weighted Regression, Outlier Detection, Analytical Uncertainty (±U95), and ICH Q2(R1) LOD/LOQ.'}
+            </p>
+          </div>
         </div>
 
         {/* Method & Weighting Controls */}

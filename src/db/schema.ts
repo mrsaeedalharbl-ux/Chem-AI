@@ -244,6 +244,59 @@ export const aiConversations = pgTable(
   (t) => [index('idx_ai_conv_owner_ws').on(t.ownerUserId, t.workspaceId)]
 );
 
+export const copilotConversations = pgTable(
+  'copilot_conversations',
+  {
+    id: text('id').primaryKey(),
+    ownerUserId: integer('owner_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    workspaceId: text('workspace_id')
+      .references(() => workspaces.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('active'), // active | archived
+    language: text('language').notNull().default('en'),
+    pinnedContextJson: jsonb('pinned_context_json').notNull().default({}),
+    messageCount: integer('message_count').notNull().default(0),
+    lastMessagePreview: text('last_message_preview').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('idx_copilot_conv_owner_ws').on(t.ownerUserId, t.workspaceId),
+    index('idx_copilot_conv_updated').on(t.ownerUserId, t.workspaceId, t.updatedAt),
+  ]
+);
+
+export const copilotMessages = pgTable(
+  'copilot_messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id')
+      .references(() => copilotConversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    ownerUserId: integer('owner_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    workspaceId: text('workspace_id')
+      .references(() => workspaces.id, { onDelete: 'cascade' })
+      .notNull(),
+    clientMessageId: text('client_message_id'),
+    seq: integer('seq').notNull(),
+    role: text('role').notNull(), // user | assistant
+    content: text('content').notNull(),
+    structuredJson: jsonb('structured_json'),
+    contextSnapshotRef: text('context_snapshot_ref'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('idx_copilot_msg_conv_seq').on(t.conversationId, t.seq),
+    index('idx_copilot_msg_owner_ws').on(t.ownerUserId, t.workspaceId),
+    uniqueIndex('uq_copilot_msg_client_dedup').on(t.conversationId, t.clientMessageId),
+  ]
+);
+
 export const supportAccessGrants = pgTable(
   'support_access_grants',
   {

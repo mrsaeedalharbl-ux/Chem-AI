@@ -32,4 +32,4 @@ RUN groupadd -r chromai && useradd -r -g chromai -m chromai \
 USER chromai
 EXPOSE 8080
 
-CMD ["npx", "tsx", "server.ts"]
+CMD ["npm", "run", "start"]

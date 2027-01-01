@@ -112,11 +112,13 @@ export function preprocessMatrix(
     });
   } else if (method === 'first-derivative') {
     work = work.map((row) =>
-      row.map((_, j) => {
-        if (j === 0) return row[1] - row[0];
-        if (j === p - 1) return row[p - 1] - row[p - 2];
-        return 0.5 * (row[j + 1] - row[j - 1]);
-      })
+      p <= 1
+        ? row.map(() => 0)
+        : row.map((_, j) => {
+            if (j === 0) return row[1] - row[0];
+            if (j === p - 1) return row[p - 1] - row[p - 2];
+            return 0.5 * (row[j + 1] - row[j - 1]);
+          })
     );
   }
 
@@ -162,10 +164,19 @@ export function computePca(
   const p = X[0]?.length ?? 0;
   const warnings: string[] = [];
 
-  if (n < 4 || p < 2) {
+  const hasInvalidMatrix =
+    n < 4 ||
+    p < 2 ||
+    X.some((row) => !Array.isArray(row) || row.length !== p || row.some((v) => !Number.isFinite(v)));
+
+  if (hasInvalidMatrix) {
     return {
       valid: false,
-      warnings: ['Insufficient data: PCA requires at least 4 samples and 2 variables.'],
+      warnings: [
+        n < 4 || p < 2
+          ? 'Insufficient data: PCA requires at least 4 samples and 2 variables.'
+          : 'Invalid numeric matrix: PCA requires rectangular rows containing only finite numbers (no NaN or Infinity).',
+      ],
       preprocessing,
       nSamples: n,
       nVars: p,
@@ -461,10 +472,43 @@ export function computePlsRegression(
   const p = X[0]?.length ?? 0;
   const warnings: string[] = [];
 
-  if (n < 6 || p < 2 || y.length !== n) {
+  const hasInvalidInput =
+    n < 6 ||
+    p < 2 ||
+    y.length !== n ||
+    y.some((v) => !Number.isFinite(v)) ||
+    X.some((row) => !Array.isArray(row) || row.length !== p || row.some((v) => !Number.isFinite(v)));
+
+  if (hasInvalidInput) {
     return {
       valid: false,
-      warnings: ['Insufficient data: PLS regression with cross-validation requires at least 6 samples and 2 variables.'],
+      warnings: [
+        n < 6 || p < 2 || y.length !== n
+          ? 'Insufficient data: PLS regression with cross-validation requires at least 6 samples and 2 variables.'
+          : 'Invalid numeric input: PLS requires finite numeric X matrix rows and finite target vector y.',
+      ],
+      preprocessing,
+      nComponents: 0,
+      r2Cal: 0,
+      r2Cv: 0,
+      rmsec: 0,
+      rmsecv: 0,
+      rmsep: null,
+      yObserved: y,
+      yPredictedCal: [],
+      yPredictedCv: [],
+      trainIndices: [],
+      testIndices: [],
+      vipScores: [],
+    };
+  }
+
+  const yMeanCheck = y.reduce((a, b) => a + b, 0) / n;
+  const ssTotCheck = y.reduce((acc, v) => acc + (v - yMeanCheck) ** 2, 0);
+  if (ssTotCheck < 1e-12) {
+    return {
+      valid: false,
+      warnings: ['Zero variance in response vector y: PLS regression cannot model a constant target.'],
       preprocessing,
       nComponents: 0,
       r2Cal: 0,
@@ -501,8 +545,7 @@ export function computePlsRegression(
     yPredCv.push(predictPlsRow(Xproc[i], m));
   }
 
-  const yMean = y.reduce((a, b) => a + b, 0) / n;
-  const ssTot = y.reduce((acc, v) => acc + (v - yMean) ** 2, 0) || 1;
+  const ssTot = ssTotCheck;
   const ssCal = y.reduce((acc, v, i) => acc + (v - yPredCal[i]) ** 2, 0);
   const ssCv = y.reduce((acc, v, i) => acc + (v - yPredCv[i]) ** 2, 0);
 
@@ -584,6 +627,18 @@ export function computePlsda(
   }
   const yBin = classes.map((c) => (c === targetClass ? 1 : 0));
   const pls = computePlsRegression(X, yBin, preprocessing, nComp);
+  if (!pls.valid) {
+    return {
+      valid: false,
+      warnings: pls.warnings,
+      targetClass,
+      accuracyPercent: 0,
+      sensitivityPercent: 0,
+      specificityPercent: 0,
+      predictedScores: [],
+      predictedClasses: [],
+    };
+  }
   const predictedClasses = pls.yPredictedCv.map((s) => (s >= 0.5 ? targetClass : 'Other'));
   let tp = 0;
   let tn = 0;
@@ -619,7 +674,11 @@ export function computeKMeans(
   const n = points.length;
   const d = points[0]?.length ?? 0;
   const kk = Math.max(2, Math.min(k, Math.max(2, n - 1)));
-  if (n < 3 || d === 0) {
+  const hasInvalidPoints =
+    n < 3 ||
+    d === 0 ||
+    points.some((pt) => !Array.isArray(pt) || pt.length !== d || pt.some((v) => !Number.isFinite(v)));
+  if (hasInvalidPoints) {
     return { k: kk, assignments: points.map(() => 0), centroids: [], silhouetteScore: 0 };
   }
 

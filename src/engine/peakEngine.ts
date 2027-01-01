@@ -43,6 +43,7 @@ import {
   savitzkyGolayDerivative,
   validateSmoothingParameters,
 } from './signalProcessing';
+import { DEFAULT_PROCESSING_PARAMS } from './instruments';
 import { validateRawArrays } from './parsers';
 
 export interface ProcessingProfilePreset {
@@ -414,7 +415,7 @@ interface InternalCandidate {
  */
 export function processChromatogram(
   raw: RawChromatogram,
-  params: ProcessingParams,
+  params: ProcessingParams = DEFAULT_PROCESSING_PARAMS,
   manualOverrides: readonly ManualPeakOverride[] = []
 ): ProcessedChromatogram {
   const tPerfStart = typeof performance !== 'undefined' ? performance.now() : Date.now();

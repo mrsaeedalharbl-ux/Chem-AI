@@ -45,7 +45,8 @@ steps:
       - '0'
       - '--max-instances'
       - '10'
-      - '--no-allow-unauthenticated'
+      # Public HTTPS website ingress: public landing & safe demo load directly; all lab data & APIs enforce ChromAI auth + RBAC
+      - '--allow-unauthenticated'
 
 images:
   - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE_NAME}:$COMMIT_SHA'

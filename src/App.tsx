@@ -5,24 +5,21 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
+  ArrowLeft,
   BarChart3,
   Bell,
   BookMarked,
   BookOpen,
-  Brain,
+  Bot,
   Building2,
   Calculator,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  ClipboardList,
   Clock,
   Code2,
   Compass,
-  Cpu,
   FileText,
-  FlaskConical,
   GitCompare,
   History,
   Languages,
@@ -37,8 +34,6 @@ import {
   PanelLeftOpen,
   RotateCcw,
   Save,
-  ScatterChart,
-  Scissors,
   Search,
   Server,
   Settings,
@@ -47,10 +42,22 @@ import {
   Star,
   Sun,
   Upload,
-  Waves,
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  AiLabCopilotIcon,
+  CalibrationCurveIcon,
+  ChemometricsIcon,
+  ChromAiLogoMark,
+  ChromatogramIcon,
+  LabInstrumentIcon,
+  LabSampleVialIcon,
+  MoleculeStructureIcon,
+  PeakIntegrationIcon,
+  QcChartIcon,
+  SpectraWaveIcon,
+} from './components/ui/ScientificIcons';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, logOutFirebase } from './lib/firebase';
 import {
@@ -75,7 +82,7 @@ import {
   UnknownSampleEntry,
   WeightingScheme,
 } from './engine/types';
-import { BUILT_IN_INSTRUMENTS, DEFAULT_PROCESSING_PARAMS } from './engine/instruments';
+import { BUILT_IN_INSTRUMENTS, DEFAULT_PROCESSING_PARAMS, findDetector, findInstrument } from './engine/instruments';
 import { processChromatogram } from './engine/peakEngine';
 import { computeCalibration, computeReplicateStats, quantifyUnknowns } from './engine/quantitation';
 import { buildInitialSyntheticQcSeries, evaluateQcSeries } from './engine/qcEngine';
@@ -92,6 +99,12 @@ import {
   evaluateWorkflowAutomation,
   LabWorkspaceState,
 } from './engine/labOpsEngine';
+import {
+  MolecularCompoundRecord,
+  MolecularLibraryEntry,
+  PeakCompoundLink,
+} from './engine/molecularTypes';
+import { enrichCompoundRecord, VERIFIED_REFERENCE_COMPOUNDS } from './engine/molecularEngine';
 import { Language, NavSection, TRANSLATIONS } from './i18n/translations';
 import { DashboardView } from './components/DashboardView';
 import { ImportView } from './components/ImportView';
@@ -99,6 +112,8 @@ import { ChromatogramWorkspaceView } from './components/ChromatogramWorkspaceVie
 import { QuantitativeView } from './components/QuantitativeView';
 import { QualityControlView } from './components/QualityControlView';
 import { AiLabCopilotView } from './components/AiLabCopilotView';
+import { LabWorkflowAgentView } from './components/LabWorkflowAgentView';
+import { MolecularExplorerView } from './components/MolecularExplorerView';
 import { SpectralIntelligenceView } from './components/SpectralIntelligenceView';
 import { MethodDevelopmentView, MethodValidationView } from './components/MethodDevValidationView';
 import { SmartLabToolkitView } from './components/SmartLabToolkitView';
@@ -123,76 +138,93 @@ import { OwnerControlCenterView } from './components/OwnerControlCenterView';
 import { ChromatogramWorkflowBar, ContextualGuideStrip } from './components/ui/DesignSystem';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { ToastContainer, ToastItem, ToastVariant } from './components/ToastContainer';
+import { CopilotConversationProvider } from './context/CopilotConversationContext';
+import { CopilotFloatingDrawer, CopilotHeaderButton } from './components/CopilotFloatingDrawer';
+import { PinnedLabContext, SpectralContextSnapshot } from './types/copilot';
 
-type NavGroupKey = 'core' | 'science' | 'aiQuality' | 'labOps' | 'commercial' | 'records';
+type NavGroupKey = 'workspace' | 'analytical' | 'analysis' | 'intelligence' | 'management' | 'admin';
 
 const NAV_GROUPS: {
   key: NavGroupKey;
   items: { id: NavSection; icon: React.ComponentType<{ className?: string }>; keywords: string }[];
 }[] = [
   {
-    key: 'core',
+    key: 'workspace',
     items: [
-      { id: 'dashboard', icon: LayoutDashboard, keywords: 'overview home summary kpi' },
-      { id: 'import', icon: Upload, keywords: 'csv jcamp upload digitize new run' },
-      { id: 'viewer', icon: Activity, keywords: 'chromatogram plot zoom baseline signal' },
-      { id: 'peaks', icon: Layers, keywords: 'peak detection snr prominence resolution' },
-      { id: 'integration', icon: Scissors, keywords: 'manual bounds area perpendicular tangent' },
-      { id: 'quant', icon: FlaskConical, keywords: 'calibration regression lod loq recovery dilution' },
-      { id: 'compare', icon: GitCompare, keywords: 'overlay batch shift drift compare' },
+      { id: 'dashboard', icon: LayoutDashboard, keywords: 'overview home summary kpi laboratory dashboard' },
+      { id: 'import', icon: Upload, keywords: 'csv jcamp upload digitize new analytical session run' },
+      { id: 'lims', icon: LabSampleVialIcon, keywords: 'samples qr reagents standards crm eln notebook inventory' },
+      { id: 'instruments', icon: LabInstrumentIcon, keywords: 'hplc uhplc gc lc-ms icp-ms ftir mzml netcdf maintenance' },
+      { id: 'history', icon: History, keywords: 'recent experiments saved runs audit log trail verification suite' },
     ],
   },
   {
-    key: 'science',
+    key: 'analytical',
     items: [
-      { id: 'spectral', icon: Waves, keywords: 'ftir uv-vis raman ms spectroscopy library match' },
-      { id: 'method-dev', icon: Sliders, keywords: 'doe ccd rsm factorial response surface gradient method' },
-      { id: 'validation', icon: ClipboardCheck, keywords: 'ich q2 q14 selectivity accuracy precision uncertainty' },
-      { id: 'chemometrics', icon: ScatterChart, keywords: 'pca pls pls-da kmeans hotelling outliers multivariate' },
-      { id: 'toolkit', icon: Calculator, keywords: 'molarity dilution c1v1 ppm beer-lambert gum extraction statistics' },
+      { id: 'viewer', icon: ChromatogramIcon, keywords: 'chromatography gc gc-ms hplc uhplc ic chromatogram plot zoom baseline signal' },
+      { id: 'compare', icon: GitCompare, keywords: 'overlay batch shift drift compare runs' },
+      { id: 'spectral', icon: SpectraWaveIcon, keywords: 'spectroscopy ftir uv-vis raman mass spectrometry ms library match' },
+      { id: 'molecules', icon: MoleculeStructureIcon, keywords: 'molecular intelligence 3d structure pubchem smiles formula cas inchikey functional groups' },
     ],
   },
   {
-    key: 'aiQuality',
+    key: 'analysis',
     items: [
-      { id: 'ai', icon: Brain, keywords: 'copilot analyst tutor gemini assistant interpretation' },
-      { id: 'qc', icon: ShieldCheck, keywords: 'westgard shewhart levey-jennings control chart drift' },
-      { id: 'troubleshoot', icon: Wrench, keywords: 'backpressure tailing carryover bleed ghost peaks safety' },
-      { id: 'research', icon: BookOpen, keywords: 'literature search citations usp epa aoac knowledge' },
+      { id: 'peaks', icon: Layers, keywords: 'peak detection snr prominence resolution deconvolution' },
+      { id: 'integration', icon: PeakIntegrationIcon, keywords: 'peak integration manual bounds area perpendicular tangent' },
+      { id: 'quant', icon: CalibrationCurveIcon, keywords: 'quantitative analysis calibration curve regression lod loq recovery dilution' },
+      { id: 'method-dev', icon: Sliders, keywords: 'method development doe ccd rsm factorial response surface gradient' },
+      { id: 'validation', icon: ClipboardCheck, keywords: 'method validation ich q2 q14 selectivity accuracy precision uncertainty' },
+      { id: 'chemometrics', icon: ChemometricsIcon, keywords: 'chemometrics pca pls pls-da kmeans hotelling outliers multivariate' },
+      { id: 'qc', icon: QcChartIcon, keywords: 'quality control westgard shewhart levey-jennings control chart drift' },
+      { id: 'toolkit', icon: Calculator, keywords: 'statistical analysis molarity dilution c1v1 ppm beer-lambert gum extraction' },
     ],
   },
   {
-    key: 'labOps',
+    key: 'intelligence',
     items: [
-      { id: 'lims', icon: ClipboardList, keywords: 'samples qr reagents standards crm eln notebook inventory' },
-      { id: 'instruments', icon: Cpu, keywords: 'hplc uhplc gc lc-ms icp-ms ftir mzml netcdf maintenance' },
-      { id: 'workflows', icon: Bell, keywords: 'automation alerts reminders expiring standards queue' },
+      {
+        id: 'workflow-agent',
+        icon: Bot,
+        keywords:
+          'lab workflow agent orchestrator autonomous approval pipeline evidence report audit',
+      },
+      { id: 'ai', icon: AiLabCopilotIcon, keywords: 'ai lab copilot analyst tutor gemini assistant interpretation' },
+      { id: 'research', icon: BookOpen, keywords: 'research assistant literature search citations usp epa aoac knowledge base' },
+      { id: 'troubleshoot', icon: Wrench, keywords: 'troubleshooting center backpressure tailing carryover bleed ghost peaks safety' },
+    ],
+  },
+  {
+    key: 'management',
+    items: [
       { id: 'methods', icon: BookMarked, keywords: 'method library sop hplc gc ftir verified templates versions' },
-      { id: 'reviews', icon: ClipboardCheck, keywords: 'scientific review approval signoff lock version qa' },
-    ],
-  },
-  {
-    key: 'commercial',
-    items: [
-      { id: 'owner-center', icon: ShieldCheck, keywords: 'owner control center saas users workspaces billing analytics audit config' },
-      { id: 'organization', icon: Building2, keywords: 'organization billing plans subscription seats workspaces' },
+      { id: 'reviews', icon: ShieldCheck, keywords: 'scientific review approval signoff lock version qa' },
+      { id: 'workflows', icon: Bell, keywords: 'workflow automation sample tracking alerts reminders expiring standards queue' },
+      { id: 'reports', icon: FileText, keywords: 'reports pdf a4 report export csv excel' },
       { id: 'portal', icon: Link2, keywords: 'customer portal sample orders share links external' },
       { id: 'bi', icon: BarChart3, keywords: 'business intelligence kpi turnaround qc rate utilization cost' },
+    ],
+  },
+  {
+    key: 'admin',
+    items: [
+      { id: 'owner-center', icon: ShieldCheck, keywords: 'user management owner control center saas users workspaces billing analytics audit config' },
+      { id: 'organization', icon: Building2, keywords: 'organization subscription management billing plans seats workspaces' },
+      { id: 'security', icon: Lock, keywords: 'security privacy consent mfa rbac backups audit trail export delete' },
       { id: 'developer', icon: Code2, keywords: 'api keys webhooks openapi rest v1 integration lims' },
       { id: 'onboarding', icon: Compass, keywords: 'setup wizard onboarding checklist guide' },
+      { id: 'settings', icon: Settings, keywords: 'workspace settings theme language arabic english instruments' },
       { id: 'platform-admin', icon: Server, keywords: 'platform admin operator telemetry plans inquiries' },
     ],
   },
-  {
-    key: 'records',
-    items: [
-      { id: 'history', icon: History, keywords: 'saved runs audit log verification suite' },
-      { id: 'reports', icon: FileText, keywords: 'pdf a4 report export csv excel' },
-      { id: 'security', icon: Lock, keywords: 'security privacy consent mfa rbac backups audit trail export delete' },
-      { id: 'settings', icon: Settings, keywords: 'theme language arabic english instruments' },
-    ],
-  },
 ];
+
+function findNavGroupForSection(sec: NavSection): NavGroupKey {
+  for (const grp of NAV_GROUPS) {
+    if (grp.items.some((i) => i.id === sec)) return grp.key;
+  }
+  return 'workspace';
+}
 
 export default function App() {
   const [language, setLanguage] = useState<Language>('en');
@@ -289,9 +321,10 @@ export default function App() {
     buildInitialSyntheticQcSeries()
   );
 
-  // AI Analyst prompt bridge & captured summary
+  // AI Analyst prompt bridge, captured summary & active spectral context bridge
   const [pendingAiPrompt, setPendingAiPrompt] = useState<string | null>(null);
   const [lastAiSummary, setLastAiSummary] = useState<string>('');
+  const [activeSpectralSummary, setActiveSpectralSummary] = useState<SpectralContextSnapshot | null>(null);
 
   // Saved analysis history, recent generated PDF reports & verification suite
   const [savedHistory, setSavedHistory] = useState<SavedAnalysisRecord[]>([]);
@@ -307,14 +340,24 @@ export default function App() {
   );
   const [labState, setLabState] = useState<LabWorkspaceState>(() => buildInitialLabState());
   const [aiDataAuthorized, setAiDataAuthorized] = useState<boolean>(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<NavGroupKey, boolean>>({
-    core: false,
-    science: false,
-    aiQuality: false,
-    labOps: false,
-    commercial: false,
-    records: false,
+
+  // Molecular Intelligence & 3D Structure Explorer state
+  const [peakLinks, setPeakLinks] = useState<Record<string, PeakCompoundLink>>({});
+  const [activeCompound, setActiveCompound] = useState<MolecularCompoundRecord | null>(() => {
+    const caffeine = VERIFIED_REFERENCE_COMPOUNDS.find((c) => c.cid === 2519) ?? VERIFIED_REFERENCE_COMPOUNDS[0];
+    return caffeine ? enrichCompoundRecord(caffeine) : null;
   });
+  const [molecularLibrary, setMolecularLibrary] = useState<MolecularLibraryEntry[]>([]);
+  const [pendingMolecularSearch, setPendingMolecularSearch] = useState<string | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<NavGroupKey, boolean>>({
+    workspace: false,
+    analytical: false,
+    analysis: false,
+    intelligence: false,
+    management: true,
+    admin: true,
+  });
+  const [navHistory, setNavHistory] = useState<NavSection[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [navFilter, setNavFilter] = useState('');
@@ -329,15 +372,33 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    return ['viewer', 'quant', 'ai'];
+    return ['viewer', 'molecules', 'quant', 'ai'];
   });
   const [recentNavs, setRecentNavs] = useState<NavSection[]>(['dashboard', 'viewer', 'peaks']);
 
   const navigateTo = useCallback((sec: NavSection) => {
-    setActiveNav(sec);
+    setActiveNav((prev) => {
+      if (prev !== sec) {
+        setNavHistory((h) => [...h.slice(-11), prev]);
+      }
+      return sec;
+    });
+    const grp = findNavGroupForSection(sec);
+    setCollapsedGroups((prev) => (prev[grp] ? { ...prev, [grp]: false } : prev));
     setGuideExpanded(false);
     setMobileMenuOpen(false);
     setRecentNavs((prev) => [sec, ...prev.filter((item) => item !== sec)].slice(0, 4));
+  }, []);
+
+  const navigateBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setActiveNav(target);
+      const grp = findNavGroupForSection(target);
+      setCollapsedGroups((cg) => (cg[grp] ? { ...cg, [grp]: false } : cg));
+      return prev.slice(0, -1);
+    });
   }, []);
 
   const togglePinnedNav = useCallback((sec: NavSection) => {
@@ -419,11 +480,12 @@ export default function App() {
     return () => unsub();
   }, [refreshSessionProfile, isDemoMode]);
 
-  // Load owner-isolated history, reports, QC runs & lab workspace state ONLY when authenticated (never in Demo Mode)
+  // Load owner-isolated history, reports, QC runs, molecular library & lab workspace state ONLY when authenticated (never in Demo Mode)
   useEffect(() => {
     if (!authUser || isDemoMode) {
       setSavedHistory([]);
       setRecentReports([]);
+      setMolecularLibrary([]);
       return;
     }
 
@@ -456,6 +518,15 @@ export default function App() {
         const s = data?.state ?? data?.labState;
         if (s && Array.isArray(s.samples)) {
           setLabState(s);
+        }
+      })
+      .catch(() => {});
+
+    apiFetch('/api/molecules/library')
+      .then((res) => (res.ok ? res.json() : { entries: [] }))
+      .then((data) => {
+        if (Array.isArray(data.entries)) {
+          setMolecularLibrary(data.entries);
         }
       })
       .catch(() => {});
@@ -514,6 +585,8 @@ export default function App() {
     setLabState(buildInitialLabState());
     setSavedHistory([]);
     setRecentReports([]);
+    setPeakLinks({});
+    setMolecularLibrary([]);
     setSelectedPeakId('P3');
     notify(
       'info',
@@ -539,6 +612,9 @@ export default function App() {
     setIsDemoMode(false);
     setSavedHistory([]);
     setRecentReports([]);
+    setPeakLinks({});
+    setMolecularLibrary([]);
+    setActiveSpectralSummary(null);
     setActiveNav('dashboard');
   }, []);
 
@@ -604,6 +680,153 @@ export default function App() {
     [labState, qcEvaluation.violations, savedHistory.length, activeProcessed.peaks.length]
   );
 
+  // Compact, authoritative snapshot of current workspace scientific state for pinning
+  // into NEW Copilot conversations (existing conversations keep their own pinned context).
+  const liveWorkspaceContext = useMemo<PinnedLabContext>(() => {
+    const inst = findInstrument(instruments, activeProcessed.raw.instrumentId);
+    const det = findDetector(inst, activeProcessed.raw.detectorId);
+    const resolutionMap = new Map<string, number>();
+    activeProcessed.resolutions.forEach((r) => {
+      resolutionMap.set(r.peakBId, r.resolution);
+    });
+    const maxSig =
+      activeProcessed.corrected.length > 0
+        ? Math.max(...activeProcessed.corrected)
+        : 0;
+
+    return {
+      contextVersion: 1,
+      capturedAt: new Date().toISOString(),
+      sourceSection: activeNav,
+      chromatogram: {
+        id: activeProcessed.raw.id,
+        name: activeProcessed.raw.name,
+        instrument: `${inst.manufacturer} ${inst.model} (${inst.technique})`,
+        detector: `${det.code} (${det.name})`,
+        timeUnit: activeProcessed.raw.timeUnit,
+        signalUnit: activeProcessed.raw.signalUnit,
+        peakCount: activeProcessed.peaks.length,
+        baselineNoise: Number(activeProcessed.noiseRms.toFixed(4)),
+        maxSignal: Number(maxSig.toFixed(3)),
+        integrationParams: {
+          smoothingWindow: activeProcessed.params.smoothingWindow,
+          baselineMethod: activeProcessed.params.baselineMethod,
+          minPeakHeight: activeProcessed.params.minPeakHeightPercent,
+          minPeakWidth: activeProcessed.params.minPeakWidth,
+          signalToNoiseThreshold: activeProcessed.params.snrThreshold,
+        },
+        peaks: activeProcessed.peaks.slice(0, 25).map((p) => ({
+          id: p.id,
+          name: p.label,
+          rt: Number(p.retentionTime.toFixed(4)),
+          area: Number(p.area.toFixed(3)),
+          areaPercent: Number(p.areaPercent.toFixed(2)),
+          height: Number(p.height.toFixed(3)),
+          asymmetry: Number(p.symmetryFactor.toFixed(3)),
+          platesN: Math.round(p.theoreticalPlates),
+          resolutionRs: resolutionMap.has(p.id)
+            ? Number((resolutionMap.get(p.id) ?? 0).toFixed(3))
+            : null,
+          snr: Number(p.snr.toFixed(1)),
+        })),
+      },
+      calibration: activeCalibration
+        ? {
+            analyteName: validationData.analyteName || activeProcessed.raw.name,
+            unit: concentrationUnit,
+            regressionModel: `${activeCalibration.method} (${activeCalibration.weighting})`,
+            rSquared: Number(activeCalibration.rSquared.toFixed(6)),
+            slope: Number(activeCalibration.slope.toFixed(5)),
+            intercept: Number(activeCalibration.intercept.toFixed(5)),
+            lod: activeCalibration.lod !== null ? Number(activeCalibration.lod.toFixed(4)) : 0,
+            loq: activeCalibration.loq !== null ? Number(activeCalibration.loq.toFixed(4)) : 0,
+            standardCount: activeCalibration.pointsUsed,
+            qcAlertCount: activeCalibration.outliers?.length ?? 0,
+          }
+        : null,
+      unknowns: activeUnknownResults.slice(0, 20).map((u) => {
+        const src = unknowns.find((x) => x.id === u.id);
+        return {
+          sampleName: u.name,
+          measuredArea: src?.response ?? 0,
+          dilutionFactor: src?.dilutionFactor ?? 1,
+          calculatedConc:
+            u.calculatedConcentration !== null ? Number(u.calculatedConcentration.toFixed(4)) : null,
+          withinCalibrationRange: u.withinCalibrationRange,
+        };
+      }),
+      qc: {
+        status: qcEvaluation.overallStatus,
+        alertCount: qcEvaluation.violations.length,
+        summary: `Mean=${qcEvaluation.measuredMean.toFixed(2)}, SD=${qcEvaluation.measuredSd.toFixed(2)}, Target=${qcEvaluation.targetMean.toFixed(2)}`,
+      },
+      validationSummary: {
+        methodName: activeValidationReport.methodName,
+        passedChecks: activeValidationReport.passedCount,
+        totalChecks: activeValidationReport.totalCount,
+        status: activeValidationReport.calculatedSummaryStatus,
+      },
+      spectral: activeSpectralSummary,
+      molecular: {
+        activeCompound: activeCompound
+          ? {
+              name: activeCompound.name,
+              formula: activeCompound.molecularFormula,
+              molecularWeight: activeCompound.molecularWeight,
+              smiles: activeCompound.canonicalSmiles,
+              inchikey: activeCompound.inchikey ?? '',
+              pubchemCid: activeCompound.cid ?? null,
+              logP: activeCompound.properties.xLogP?.value ?? null,
+              tpsa: activeCompound.properties.tpsa?.value ?? null,
+              hbd: activeCompound.properties.hBondDonors?.value ?? 0,
+              hba: activeCompound.properties.hBondAcceptors?.value ?? 0,
+              matchConfidence: activeCompound.structureOriginLabel || activeCompound.structureOrigin,
+              isEstimated: Boolean(activeCompound.isOfflineReference),
+              sourceDatabase: activeCompound.providerName || 'PubChem',
+              functionalGroups: (activeCompound.functionalGroups ?? []).map((g) => g.name),
+            }
+          : null,
+        peakLinks: Object.values(peakLinks)
+          .filter((link) => link.compound !== null)
+          .slice(0, 25)
+          .map((link) => {
+            const matchedPeak = activeProcessed.peaks.find((p) => p.id === link.peakId);
+            return {
+              peakId: link.peakId,
+              peakName: matchedPeak?.label ?? link.peakId,
+              retentionTime: matchedPeak ? Number(matchedPeak.retentionTime.toFixed(4)) : 0,
+              compoundName: link.compound?.name ?? 'Unknown',
+              formula: link.compound?.molecularFormula ?? '',
+              molecularWeight: link.compound?.molecularWeight ?? 0,
+              matchConfidence: link.confidenceLabel || link.status,
+            };
+          }),
+      },
+      linkedReports: recentReports.slice(0, 10).map((r) => ({
+        id: r.reportId,
+        title: r.title,
+        createdAt: r.generatedAt,
+      })),
+      recentOperations: auditLog.slice(0, 10).map((a) => `${a.action}: ${a.details}`),
+    };
+  }, [
+    instruments,
+    activeProcessed,
+    activeNav,
+    activeCalibration,
+    validationData.analyteName,
+    concentrationUnit,
+    activeUnknownResults,
+    unknowns,
+    qcEvaluation,
+    activeValidationReport,
+    activeSpectralSummary,
+    activeCompound,
+    peakLinks,
+    recentReports,
+    auditLog,
+  ]);
+
   const handleUpdateLabState = useCallback(
     (next: LabWorkspaceState) => {
       setLabState(next);
@@ -647,6 +870,27 @@ export default function App() {
     }
 
     if (q) {
+      molecularLibrary.forEach((entry) => {
+        if (
+          entry.compound.name.toLowerCase().includes(q) ||
+          entry.compound.molecularFormula.toLowerCase().includes(q) ||
+          (entry.compound.casNumber ?? '').toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `mol-${entry.id}`,
+            category: 'Molecule',
+            title: `${entry.compound.name} (${entry.compound.molecularFormula})`,
+            subtitle: `${entry.projectName || 'Workspace Library'}${entry.compound.cid ? ` · CID ${entry.compound.cid}` : ''}`,
+            onSelect: () => {
+              setActiveCompound(entry.compound);
+              setActiveNav('molecules');
+              setSearchOpen(false);
+              setSearchQuery('');
+            },
+          });
+        }
+      });
+
       datasets.forEach((ds) => {
         if (ds.name.toLowerCase().includes(q) || ds.technique.toLowerCase().includes(q)) {
           hits.push({
@@ -750,7 +994,7 @@ export default function App() {
     }
 
     return hits.slice(0, 14);
-  }, [searchQuery, t, datasets, labState]);
+  }, [searchQuery, t, datasets, labState, molecularLibrary]);
 
   const handleUpdateQcMeasurements = (next: QcMeasurement[]) => {
     setQcMeasurements(next);
@@ -869,6 +1113,110 @@ export default function App() {
     setSelectedPeakId(peakId);
     setActiveNav('viewer');
   };
+
+  const handleSavePeakLink = useCallback(
+    (link: PeakCompoundLink) => {
+      const key = `${link.datasetId}::${link.peakId}`;
+      setPeakLinks((prev) => ({ ...prev, [key]: link }));
+      if (link.compound) {
+        setActiveCompound(link.compound);
+        appendAudit(
+          'Peak Compound Linked',
+          `Peak ${link.peakId} linked to ${link.compound.name} (${link.compound.molecularFormula}) — status: ${link.status}, evidence items: ${link.evidence.length}.`
+        );
+      }
+    },
+    []
+  );
+
+  const handleClearPeakLink = useCallback((datasetId: string, peakId: string) => {
+    const key = `${datasetId}::${peakId}`;
+    setPeakLinks((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    appendAudit('Peak Identification Cleared', `Reset peak ${peakId} to Unknown Compound — Identification Required.`);
+  }, []);
+
+  const handleOpenInMolecularStudio = useCallback(
+    (compound: MolecularCompoundRecord, peakId: string) => {
+      setSelectedPeakId(peakId);
+      setActiveCompound(compound);
+      navigateTo('molecules');
+    },
+    [navigateTo]
+  );
+
+  const handleInspectCompoundFromSpectral = useCallback(
+    (query: string) => {
+      setPendingMolecularSearch(query);
+      navigateTo('molecules');
+    },
+    [navigateTo]
+  );
+
+  const handleSaveToMolecularLibrary = useCallback(
+    async (payload: {
+      compound: MolecularCompoundRecord;
+      projectName: string;
+      notes: string;
+      linkedPeaks: { datasetId: string; datasetName: string; peakId: string; rt: number }[];
+    }) => {
+      if (authUser && !isDemoMode) {
+        const resp = await apiFetch('/api/molecules/library', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || 'Failed to save compound to workspace library.');
+        }
+        if (data.entry) {
+          setMolecularLibrary((prev) => [data.entry, ...prev.filter((e) => e.id !== data.entry.id)]);
+        }
+      } else {
+        const localEntry: MolecularLibraryEntry = {
+          id: `mol-demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          workspaceId: 'demo-workspace',
+          compound: payload.compound,
+          projectName: payload.projectName,
+          notes: payload.notes,
+          linkedPeaks: payload.linkedPeaks,
+          attachedSpectra: [],
+          savedAt: new Date().toISOString(),
+        };
+        setMolecularLibrary((prev) => [localEntry, ...prev]);
+      }
+      appendAudit(
+        'Molecular Library Updated',
+        `Saved ${payload.compound.name} (${payload.compound.molecularFormula}) to ${payload.projectName || 'Molecular Library'}.`
+      );
+      notify(
+        'success',
+        language === 'ar' ? 'تم حفظ المركب في المكتبة' : 'Saved to Molecular Library',
+        `${payload.compound.name} (${payload.compound.molecularFormula})`
+      );
+    },
+    [authUser, isDemoMode, language, notify]
+  );
+
+  const handleDeleteFromMolecularLibrary = useCallback(
+    async (entryId: string) => {
+      if (authUser && !isDemoMode) {
+        const resp = await apiFetch(`/api/molecules/library/${encodeURIComponent(entryId)}`, {
+          method: 'DELETE',
+        });
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          throw new Error(data.error || 'Failed to delete compound from library.');
+        }
+      }
+      setMolecularLibrary((prev) => prev.filter((e) => e.id !== entryId));
+      notify('info', language === 'ar' ? 'تم حذف المركب من المكتبة' : 'Removed from Molecular Library');
+    },
+    [authUser, isDemoMode, language, notify]
+  );
 
   const handleSaveCurrentRun = async () => {
     const record: SavedAnalysisRecord = {
@@ -1017,6 +1365,18 @@ export default function App() {
   }
 
   return (
+    <CopilotConversationProvider
+      authUser={
+        authUser
+          ? { id: authUser.id, email: authUser.email, workspaceId: authUser.workspaceId }
+          : null
+      }
+      isDemoMode={isDemoMode}
+      language={language}
+      aiDataAuthorized={aiDataAuthorized}
+      liveWorkspaceContext={liveWorkspaceContext}
+      onNotify={notify}
+    >
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
@@ -1027,45 +1387,32 @@ export default function App() {
         />
       )}
 
-      {/* Collapsible Left/Start Sidebar Navigation */}
+      {/* Deep Instrument Navy Collapsible Sidebar Navigation */}
       <aside
-        className={`fixed lg:sticky top-0 start-0 z-40 h-screen shrink-0 bg-white dark:bg-slate-900 border-e border-slate-200 dark:border-slate-800 flex flex-col transition-all duration-200 no-print ${
-          sidebarCollapsed ? 'lg:w-16' : 'w-60'
+        className={`fixed lg:sticky top-0 start-0 z-40 h-screen shrink-0 bg-[#0B1526] text-slate-200 border-e border-[#1D3252] flex flex-col transition-all duration-200 no-print ${
+          sidebarCollapsed ? 'lg:w-16' : 'w-64'
         } ${
           mobileMenuOpen
-            ? 'translate-x-0 w-60'
+            ? 'translate-x-0 w-64'
             : '-translate-x-full rtl:translate-x-full lg:translate-x-0 lg:rtl:translate-x-0'
         }`}
       >
-        <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+        <div className="h-14 px-3.5 flex items-center justify-between border-b border-[#1D3252]">
           <button
             type="button"
             onClick={() => navigateTo('dashboard')}
-            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap flex items-center gap-2"
-            title="ChromAI"
+            className="text-base font-bold tracking-tight text-white whitespace-nowrap flex items-center gap-2.5"
+            title="ChromAI Analytical Platform"
           >
-            <svg
-              width="28"
-              height="28"
-              viewBox="0 0 32 32"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0 rounded-md"
-            >
-              <rect width="32" height="32" rx="7" fill="#0F172A" />
-              <line x1="4" y1="24" x2="28" y2="24" stroke="#334155" strokeWidth="1" />
-              <path
-                d="M4 23.5 L8 23.5 C9.4 23.5 10.1 14 11.4 14 C12.7 14 13.4 23.5 14.8 23.5 L16 23.5 C17.6 23.5 18.5 7 20 7 C21.5 7 22.4 23.5 24 23.5 L28 23.5"
-                stroke="#38BDF8"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="20" cy="7" r="2" fill="#2563EB" stroke="#FFFFFF" strokeWidth="1" />
-            </svg>
+            <ChromAiLogoMark size={30} />
             {!sidebarCollapsed && (
-              <span>
-                Chrom<span className="text-blue-700 dark:text-blue-400">AI</span>
+              <span className="flex flex-col text-start leading-none">
+                <span className="text-[15px] font-bold tracking-tight text-white">
+                  Chrom<span className="text-sky-400">AI</span>
+                </span>
+                <span className="text-[9px] font-mono uppercase tracking-[0.14em] text-slate-400 mt-0.5">
+                  Analytical Lab
+                </span>
               </span>
             )}
           </button>
@@ -1074,7 +1421,7 @@ export default function App() {
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="hidden lg:inline-flex p-1.5 text-slate-400 hover:text-white rounded hover:bg-[#15243D] transition-colors"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -1086,7 +1433,7 @@ export default function App() {
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             aria-label="Close navigation menu"
-            className="lg:hidden p-1 text-slate-500"
+            className="lg:hidden p-1.5 text-slate-400 hover:text-white"
           >
             <X className="w-5 h-5" />
           </button>
@@ -1094,7 +1441,7 @@ export default function App() {
 
         {/* Sidebar Quick Module Filter */}
         {!sidebarCollapsed && (
-          <div className="px-2.5 pt-2.5 pb-1">
+          <div className="px-3 pt-3 pb-1.5">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1102,15 +1449,15 @@ export default function App() {
                 value={navFilter}
                 onChange={(e) => setNavFilter(e.target.value)}
                 aria-label={language === 'ar' ? 'تصفية الأدوات' : 'Filter workspace tools'}
-                placeholder={language === 'ar' ? 'تصفية الأدوات...' : 'Filter tools...'}
-                className="w-full ps-8 pe-6 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
+                placeholder={language === 'ar' ? 'تصفية الأدوات التحليلية...' : 'Filter lab modules...'}
+                className="w-full ps-8 pe-6 py-1.5 text-xs bg-[#112038] border border-[#22395C] rounded-md text-slate-100 placeholder:text-slate-400 focus:border-sky-500"
               />
               {navFilter && (
                 <button
                   type="button"
                   onClick={() => setNavFilter('')}
                   aria-label="Clear filter"
-                  className="absolute end-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -1119,13 +1466,13 @@ export default function App() {
           </div>
         )}
 
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-3" aria-label="Main navigation">
-          {/* Pinned Favorites & Recently Used (only when expanded and not filtering) */}
+        <nav className="flex-1 overflow-y-auto chromai-nav-scroll p-2.5 space-y-3" aria-label="Main navigation">
+          {/* Pinned Favorites (only when expanded and not filtering) */}
           {!sidebarCollapsed && !navFilter.trim() && pinnedNavs.length > 0 && (
-            <div className="space-y-0.5 pb-1 border-b border-slate-100 dark:border-slate-800/80">
-              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
-                <Star className="w-2.5 h-2.5 text-amber-500" />
-                {language === 'ar' ? 'المفضلة المثبتة' : 'Pinned Tools'}
+            <div className="space-y-0.5 pb-2 border-b border-[#1D3252]">
+              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Star className="w-2.5 h-2.5 text-amber-400" />
+                {language === 'ar' ? 'المفضلة السريعة' : 'Pinned Shortcuts'}
               </div>
               {pinnedNavs.map((sec) => {
                 const active = activeNav === sec;
@@ -1134,10 +1481,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigateTo(sec)}
-                      className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1 text-xs font-medium rounded-md transition-colors truncate ${
+                      className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate ${
                         active
-                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                          ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          : 'text-slate-300 hover:bg-[#15243D] hover:text-white'
                       }`}
                     >
                       <span className="truncate">{t.nav[sec]}</span>
@@ -1147,7 +1494,7 @@ export default function App() {
                       onClick={() => togglePinnedNav(sec)}
                       title={language === 'ar' ? 'إزالة من المفضلة' : 'Unpin'}
                       aria-label={`Unpin ${t.nav[sec]}`}
-                      className="opacity-0 group-hover:opacity-100 p-1 text-amber-500 hover:text-slate-500 transition-opacity"
+                      className="opacity-0 group-hover:opacity-100 p-1 text-amber-400 hover:text-slate-300 transition-opacity"
                     >
                       <Star className="w-3 h-3 fill-amber-400" />
                     </button>
@@ -1158,12 +1505,12 @@ export default function App() {
           )}
 
           {!sidebarCollapsed && !navFilter.trim() && recentNavs.length > 0 && (
-            <div className="space-y-0.5 pb-1 border-b border-slate-100 dark:border-slate-800/80">
-              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
-                <Clock className="w-2.5 h-2.5" />
+            <div className="space-y-1 pb-2 border-b border-[#1D3252]">
+              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Clock className="w-2.5 h-2.5 text-slate-400" />
                 {language === 'ar' ? 'المستخدمة مؤخراً' : 'Recent'}
               </div>
-              <div className="flex flex-wrap gap-1 px-1.5 pt-0.5">
+              <div className="flex flex-wrap gap-1 px-1.5">
                 {recentNavs.slice(0, 3).map((sec) => (
                   <button
                     key={`rec-${sec}`}
@@ -1171,8 +1518,8 @@ export default function App() {
                     onClick={() => navigateTo(sec)}
                     className={`px-2 py-0.5 text-[11px] rounded border transition-colors truncate max-w-full ${
                       activeNav === sec
-                        ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                        ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 font-medium'
+                        : 'border-[#22395C] bg-[#112038] text-slate-300 hover:border-slate-500 hover:text-white'
                     }`}
                   >
                     {t.nav[sec]}
@@ -1212,17 +1559,23 @@ export default function App() {
                 {!sidebarCollapsed && (
                   <button
                     type="button"
+                    aria-expanded={!isCollapsed}
                     onClick={() =>
                       setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                     }
-                    className="w-full flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400 hover:text-slate-200 transition-colors"
                   >
-                    <span>{t.navGroups[group.key]}</span>
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3 h-3" />
-                    ) : (
-                      <ChevronDown className="w-3 h-3" />
-                    )}
+                    <span className="truncate">{t.navGroups[group.key]}</span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[9px] text-slate-500 tabular-nums">
+                        {visibleItems.length}
+                      </span>
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3 h-3 rtl:rotate-180" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </span>
                   </button>
                 )}
 
@@ -1242,19 +1595,23 @@ export default function App() {
                           aria-current={active ? 'page' : undefined}
                           onClick={() => navigateTo(item.id)}
                           className={`flex-1 min-w-0 flex items-center ${
-                            sidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between gap-2 px-3'
-                          } py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            sidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between gap-2 px-2.5'
+                          } py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap border ${
                             active
-                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
-                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-50'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                              : 'border-transparent text-slate-300 hover:bg-[#15243D] hover:text-white'
                           }`}
                         >
                           <span className="flex items-center gap-2.5 min-w-0">
-                            <Icon className="w-4 h-4 shrink-0" />
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                active ? 'text-sky-400' : 'text-slate-400 group-hover:text-slate-200'
+                              }`}
+                            />
                             {!sidebarCollapsed && <span className="truncate">{t.nav[item.id]}</span>}
                           </span>
                           {!sidebarCollapsed && alertCount > 0 && (
-                            <span className="font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                            <span className="font-mono text-[10px] font-semibold text-amber-400 tabular-nums">
                               {alertCount}
                             </span>
                           )}
@@ -1267,8 +1624,8 @@ export default function App() {
                             aria-label={isPinned ? `Unpin ${t.nav[item.id]}` : `Pin ${t.nav[item.id]}`}
                             className={`p-1 rounded transition-opacity ${
                               isPinned
-                                ? 'opacity-80 text-amber-500'
-                                : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-500'
+                                ? 'opacity-85 text-amber-400'
+                                : 'opacity-0 group-hover:opacity-100 text-slate-500 hover:text-amber-400'
                             }`}
                           >
                             <Star className={`w-3 h-3 ${isPinned ? 'fill-amber-400' : ''}`} />
@@ -1284,7 +1641,7 @@ export default function App() {
 
         {/* Bottom Compact Controls (Language + Theme) */}
         <div
-          className={`p-2.5 border-t border-slate-200 dark:border-slate-800 flex ${
+          className={`p-2.5 border-t border-[#1D3252] flex ${
             sidebarCollapsed ? 'lg:flex-col items-center gap-1.5' : 'items-center gap-1.5'
           }`}
         >
@@ -1295,9 +1652,9 @@ export default function App() {
             aria-label={t.actions.switchLang}
             className={`${
               sidebarCollapsed ? 'w-full p-1.5' : 'flex-1 px-2.5 py-1.5'
-            } inline-flex items-center justify-center gap-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap`}
+            } inline-flex items-center justify-center gap-1.5 text-xs font-medium bg-[#112038] hover:bg-[#1A2F4F] text-slate-200 border border-[#22395C] rounded-md transition-colors whitespace-nowrap`}
           >
-            <Languages className="w-3.5 h-3.5 shrink-0" />
+            <Languages className="w-3.5 h-3.5 shrink-0 text-sky-400" />
             {!sidebarCollapsed && t.actions.switchLang}
           </button>
           <button
@@ -1305,35 +1662,56 @@ export default function App() {
             onClick={() => setDarkMode((d) => !d)}
             title={darkMode ? t.actions.lightTheme : t.actions.darkTheme}
             aria-label={darkMode ? t.actions.lightTheme : t.actions.darkTheme}
-            className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors"
+            className="p-1.5 bg-[#112038] hover:bg-[#1A2F4F] text-slate-200 border border-[#22395C] rounded-md transition-colors"
           >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {darkMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-300" />}
           </button>
         </div>
       </aside>
 
       {/* Main Content Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Crisp Single-Row Top Header */}
+      <div className="flex-1 min-w-0 flex flex-col bg-[#F4F7FA] dark:bg-[#070D19]">
+        {/* Crisp Single-Row Analytical Top Header with Breadcrumbs & Back Navigation */}
         <header className="sticky top-0 z-20 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 no-print">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded shrink-0"
+              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap hidden md:inline shrink-0">
-              {t.nav[activeNav]}
-            </span>
-            <span className="text-slate-300 dark:text-slate-700 hidden md:inline shrink-0">/</span>
+            {navHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={navigateBack}
+                title={language === 'ar' ? 'الرجوع للشاشة السابقة' : 'Back to previous module'}
+                aria-label={language === 'ar' ? 'الرجوع للشاشة السابقة' : 'Back to previous module'}
+                className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md shrink-0 transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+              </button>
+            )}
+            <nav aria-label="Breadcrumb" className="hidden md:flex items-center gap-1.5 text-xs min-w-0 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateTo('dashboard')}
+                className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+              >
+                {t.navGroups[findNavGroupForSection(activeNav)]}
+              </button>
+              <ChevronRight className="w-3 h-3 text-slate-300 dark:text-slate-700 shrink-0 rtl:rotate-180" />
+              <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                {t.nav[activeNav]}
+              </span>
+              <span className="h-4 w-px bg-[#dce4ee] dark:bg-slate-700 mx-1.5" aria-hidden="true" />
+            </nav>
             <select
               aria-label="Active chromatogram dataset"
               value={activeRaw.id}
               onChange={(e) => handleSelectDataset(e.target.value)}
-              className="min-w-0 w-full max-w-[140px] sm:max-w-[220px] xl:max-w-[320px] truncate px-2 sm:px-2.5 py-1 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
+              className="min-w-0 w-full max-w-[160px] sm:max-w-[230px] xl:max-w-[320px] truncate px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
             >
               {datasets.map((ds) => (
                 <option key={ds.id} value={ds.id}>
@@ -1405,6 +1783,7 @@ export default function App() {
                 </>
               )
             )}
+            <CopilotHeaderButton language={language} activeNav={activeNav} />
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -1422,7 +1801,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleSaveCurrentRun}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
               <Save className="w-3.5 h-3.5" />
               {saveFeedback ? t.actions.saved : t.actions.saveRun}
@@ -1496,6 +1875,10 @@ export default function App() {
               onUpdateManualOverride={handleUpdateManualOverride}
               onResetManualOverride={handleResetManualOverride}
               onAskAiAboutPeak={handleAskAiAboutPeak}
+              peakLinks={peakLinks}
+              onSavePeakLink={handleSavePeakLink}
+              onClearPeakLink={handleClearPeakLink}
+              onOpenInMolecularStudio={handleOpenInMolecularStudio}
               onNotify={notify}
             />
           )}
@@ -1548,6 +1931,60 @@ export default function App() {
               onSaveAiSummary={setLastAiSummary}
               aiDataAuthorized={aiDataAuthorized}
               onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              activeCompound={activeCompound}
+              peakLinks={peakLinks}
+              onOpenMolecularExplorer={() => navigateTo('molecules')}
+            />
+          )}
+
+          {activeNav === 'workflow-agent' && (
+            <LabWorkflowAgentView
+              language={language}
+              isDemoMode={isDemoMode}
+              activeRaw={activeRaw}
+              activeProcessed={activeProcessed}
+              processingParams={params}
+              instruments={instruments}
+              calibrationPoints={calibrationPoints}
+              quantMethod={quantMethod}
+              quantWeighting={quantWeighting}
+              concentrationUnit={concentrationUnit}
+              unknowns={unknowns}
+              qcMeasurements={qcMeasurements}
+              peakLinks={peakLinks}
+              selectedPeakId={selectedPeakId}
+              auditLog={auditLog}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              onApplyProcessingParams={(next) =>
+                handleChangeParams(next, 'Lab Workflow Agent approved parameters')
+              }
+              onInspectPeak={handleInspectPeakFromAi}
+              onNavigateToReports={() => navigateTo('reports')}
+              onAppendAudit={appendAudit}
+              onReportGenerated={(rec) => setRecentReports((prev) => [rec, ...prev])}
+              onNotify={notify}
+            />
+          )}
+
+          {activeNav === 'molecules' && (
+            <MolecularExplorerView
+              language={language}
+              processed={activeProcessed}
+              selectedPeakId={selectedPeakId}
+              peakLinks={peakLinks}
+              activeCompound={activeCompound}
+              onSelectActiveCompound={setActiveCompound}
+              onSavePeakLink={handleSavePeakLink}
+              molecularLibrary={molecularLibrary}
+              onSaveToLibrary={handleSaveToMolecularLibrary}
+              onDeleteFromLibrary={handleDeleteFromMolecularLibrary}
+              aiDataAuthorized={aiDataAuthorized}
+              onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              initialSearchQuery={pendingMolecularSearch}
+              onClearInitialSearch={() => setPendingMolecularSearch(null)}
+              isDemoMode={isDemoMode}
+              onNotify={notify}
             />
           )}
 
@@ -1556,6 +1993,8 @@ export default function App() {
               language={language}
               aiDataAuthorized={aiDataAuthorized}
               onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+              onInspectCompoundInExplorer={handleInspectCompoundFromSpectral}
+              onActiveSpectrumChange={setActiveSpectralSummary}
               onNotify={notify}
             />
           )}
@@ -1885,8 +2324,32 @@ export default function App() {
         </div>
       )}
 
+      {/* Persistent Cross-Page AI Lab Copilot Drawer */}
+      <CopilotFloatingDrawer
+        language={language}
+        activeNav={activeNav}
+        processed={activeProcessed}
+        instruments={instruments}
+        calibration={activeCalibration}
+        unknowns={unknowns}
+        unknownResults={activeUnknownResults}
+        replicateStats={activeReplicateStats}
+        qcEvaluation={qcEvaluation}
+        validationReport={activeValidationReport}
+        selectedPeakId={selectedPeakId}
+        onInspectPeak={handleInspectPeakFromAi}
+        onSaveAiSummary={setLastAiSummary}
+        aiDataAuthorized={aiDataAuthorized}
+        onToggleAiDataAuthorized={handleToggleAiDataAuthorized}
+        activeCompound={activeCompound}
+        peakLinks={peakLinks}
+        onOpenFullCopilot={() => navigateTo('ai')}
+        onOpenMolecularExplorer={() => navigateTo('molecules')}
+      />
+
       {/* Global Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
+    </CopilotConversationProvider>
   );
 }

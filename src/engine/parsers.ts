@@ -151,7 +151,7 @@ function guessColumns(headers: string[], rows: string[][]): {
  * Parse JCAMP-DX (.jdx / .dx) file text.
  */
 function parseJcampDx(content: string): ParsedTabularPreview {
-  const lines = content.split(/\r?\n/);
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
   const metadata: Record<string, string> = {};
   let firstX = 0;
   let lastX = 10;
@@ -238,9 +238,10 @@ function parseJcampDx(content: string): ParsedTabularPreview {
  * Parse text-based formats: Shimadzu LabSolutions CSV/TXT, standard CSV, TSV, TXT, JCAMP-DX, or mzML notice.
  */
 export function parseChromatogramText(
-  content: string,
+  rawContent: string,
   fileName: string = 'data.csv'
 ): ParsedTabularPreview {
+  const content = rawContent.replace(/^\uFEFF/, '');
   const lowerName = fileName.toLowerCase();
 
   if (lowerName.endsWith('.jdx') || lowerName.endsWith('.dx') || content.includes('##JCAMP-DX')) {
@@ -349,6 +350,9 @@ export function parseChromatogramText(
     metadata,
     timeUnitGuess: guessed.timeUnit,
     signalUnitGuess: guessed.signalUnit,
+    ...(rows.length === 0
+      ? { warning: 'No numeric chromatogram data rows were detected in the uploaded file.' }
+      : {}),
   };
 }
 

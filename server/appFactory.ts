@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { GoogleGenAI } from '@google/genai';
-import { db } from '../src/db/index.ts';
+import { db, pool } from '../src/db/index.ts';
 import {
   aiConsents,
   aiConversations,
   analyses,
   auditLogs,
   authSessions,
+  copilotConversations,
+  copilotMessages,
   generatedReports,
   labWorkspacesState,
   privateFiles,
@@ -64,6 +66,13 @@ import {
 } from './securityCore.ts';
 import { createV5OrgBillingRouter } from './v5OrgBillingRouter.ts';
 import { createV5WorkflowsBiRouter } from './v5WorkflowsBiRouter.ts';
+import { createMolecularRouter } from './molecularRouter.ts';
+import { createWorkflowAgentRouter } from './workflowAgentRouter.ts';
+import {
+  appendCopilotMessageIdempotent,
+  createCopilotConversationsRouter,
+  verifyCopilotConversationOwnership,
+} from './copilotConversationsRouter.ts';
 import { dispatchOrgWebhookEvent } from './webhookDispatcher.ts';
 
 function getGeminiClient(): GoogleGenAI {
@@ -267,6 +276,27 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
         maxRequests: 15,
         message: 'PDF generation rate limit reached. Please wait a moment.',
       });
+
+  // =========================================================================
+  // HEALTH & READINESS CHECK (SAFE FOR CLOUD RUN & MONITORING — NO SECRETS)
+  // =========================================================================
+  router.get('/health', async (_req, res) => {
+    let dbHealthy = false;
+    try {
+      await pool.query('SELECT 1');
+      dbHealthy = true;
+    } catch {
+      dbHealthy = false;
+    }
+    res.status(200).json({
+      status: dbHealthy ? 'ok' : 'degraded',
+      service: 'chromai',
+      version: CHROMAI_SOFTWARE_VERSION,
+      algorithmVersion: CHROMAI_ALGORITHM_VERSION,
+      database: dbHealthy ? 'connected' : 'unavailable',
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
 
   // =========================================================================
   // PART 13 — SAFE ISOLATED DEMO ENDPOINT (ZERO PRODUCTION DB / USER ACCESS)
@@ -1153,6 +1183,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
         reportRows,
         consentRows,
         convRows,
+        copilotConvRows,
+        copilotMsgRows,
         grantRows,
         auditRows,
       ] = await Promise.all([
@@ -1178,6 +1210,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
         db.select().from(generatedReports).where(eq(generatedReports.ownerUserId, auth.userId)),
         db.select().from(aiConsents).where(eq(aiConsents.userId, auth.userId)),
         db.select().from(aiConversations).where(eq(aiConversations.ownerUserId, auth.userId)),
+        db.select().from(copilotConversations).where(eq(copilotConversations.ownerUserId, auth.userId)),
+        db.select().from(copilotMessages).where(eq(copilotMessages.ownerUserId, auth.userId)),
         db.select().from(supportAccessGrants).where(eq(supportAccessGrants.ownerUserId, auth.userId)),
         db.select().from(auditLogs).where(eq(auditLogs.actorUserId, auth.userId)),
       ]);
@@ -1206,6 +1240,8 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
         generatedReports: reportRows,
         aiConsent: consentRows[0] ?? null,
         aiConversations: convRows,
+        copilotConversations: copilotConvRows,
+        copilotMessages: copilotMsgRows,
         supportAccessGrants: grantRows,
         auditLogs: auditRows,
       });
@@ -1559,6 +1595,16 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
       const nextSampleId =
         typeof patch.sampleId === 'string' ? patch.sampleId.trim().slice(0, 120) : existing[0].sampleId;
 
+      if (
+        (nextName !== existing[0].name || nextSampleId !== existing[0].sampleId) &&
+        !auth.permissions.canCreateEditAnalyses
+      ) {
+        res.status(403).json({
+          error: `Role "${auth.role}" does not permit modifying analysis metadata.`,
+        });
+        return;
+      }
+
       const updatedPayload = {
         ...(existing[0].payloadJson as Record<string, unknown>),
         name: nextName,
@@ -1876,7 +1922,12 @@ export function createChromAiApiRouter(options?: { disableRateLimits?: boolean }
       const fileRow = rows[0];
 
       // Authorize either via authenticated owner OR valid short-lived HMAC signed URL token for this exact file & owner
-      const signedToken = typeof req.query.token === 'string' ? req.query.token : '';
+      const signedToken =
+        typeof req.query.token === 'string'
+          ? req.query.token
+          : typeof req.query.sig === 'string'
+          ? req.query.sig
+          : '';
       const authCtx = await resolveAuthFromRequest(req);
 
       let authorized = false;
@@ -2402,8 +2453,34 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
   router.post('/ai/copilot', requireAuth, aiRateLimit, async (req: AuthRequest, res) => {
     try {
       const auth = req.auth!;
-      const { question, labContext, history = [], language = 'en', analysisId, sessionId, workspaceId } =
-        req.body ?? {};
+      const {
+        question,
+        labContext,
+        history = [],
+        language = 'en',
+        analysisId,
+        sessionId,
+        workspaceId,
+        conversationId,
+        clientMessageId,
+        assistantClientMessageId,
+      } = req.body ?? {};
+
+      // Enforce strict conversation ownership before consent/Gemini when conversationId is provided
+      let verifiedConv: typeof copilotConversations.$inferSelect | null = null;
+      if (typeof conversationId === 'string' && conversationId.trim().length > 0) {
+        const ownership = await verifyCopilotConversationOwnership(
+          conversationId.trim(),
+          auth.userId,
+          auth.workspaceId
+        );
+        if (!ownership.ok) {
+          res.status(ownership.status).json({ error: ownership.error });
+          return;
+        }
+        verifiedConv = ownership.conversation;
+      }
+
       const guard = await enforceAiConsentAndOwnership(req, res, 'chromatogramMetrics', {
         analysisId: analysisId || labContext?.chromatogram?.id,
         sessionId,
@@ -2416,8 +2493,33 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
         return;
       }
 
+      // Persist the user message idempotently BEFORE invoking Gemini so a model or
+      // transient network failure never causes the user's question to be lost.
+      let savedUserTurn: Awaited<ReturnType<typeof appendCopilotMessageIdempotent>> | null = null;
+      if (verifiedConv) {
+        savedUserTurn = await appendCopilotMessageIdempotent({
+          conversationId: verifiedConv.id,
+          ownerUserId: auth.userId,
+          workspaceId: auth.workspaceId,
+          role: 'user',
+          content: question.trim(),
+          clientMessageId: typeof clientMessageId === 'string' ? clientMessageId : null,
+          contextSnapshotRef:
+            labContext?.chromatogram?.id ||
+            (verifiedConv.pinnedContextJson as { chromatogram?: { id?: string } })?.chromatogram?.id ||
+            null,
+          autoTitleIfDefault: true,
+        });
+      }
+
+      // Use the conversation's pinned context as authoritative baseline when bound to a conversation
+      const effectiveLabContext =
+        labContext && typeof labContext === 'object' && Object.keys(labContext).length > 0
+          ? labContext
+          : verifiedConv?.pinnedContextJson ?? {};
+
       const { sanitized: cleanCtx, redactedFieldsCount } = redactAndMinimizeForAi(
-        labContext ?? {},
+        effectiveLabContext,
         guard.redactPii
       );
       const { sanitized: cleanQ } = redactAndMinimizeForAi(question, guard.redactPii);
@@ -2426,15 +2528,15 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
       const historyText =
         Array.isArray(history) && history.length > 0
           ? `\nPrevious turns:\n${history
-              .slice(-6)
-              .map((m: { role: string; text: string }) => `${String(m.role).toUpperCase()}: ${String(m.text).slice(0, 600)}`)
+              .slice(-8)
+              .map((m: { role: string; text: string }) => `${String(m.role).toUpperCase()}: ${String(m.text).slice(0, 700)}`)
               .join('\n')}\n`
           : '';
 
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
-        input: `ACTIVE LABORATORY WORKSPACE CONTEXT (Minimized & PII-Redacted):\n${JSON.stringify(cleanCtx, null, 2).slice(0, 20000)}\n${historyText}\nANALYST QUESTION:\n${cleanQ}`,
-        system_instruction: `You are ChromAI Laboratory Copilot. NEVER fabricate identities or values. Cite only exact deterministic metrics. Distinguish measured facts from diagnostic hypotheses. Never auto-approve QA decisions. Respond in ${language === 'ar' ? 'scientific Arabic' : 'scientific English'}.`,
+        input: `PINNED LABORATORY CONVERSATION CONTEXT (Minimized & PII-Redacted):\n${JSON.stringify(cleanCtx, null, 2).slice(0, 20000)}\n${historyText}\nANALYST QUESTION:\n${cleanQ}`,
+        system_instruction: `You are ChromAI Laboratory Copilot. NEVER fabricate identities or values. Cite only exact deterministic metrics from the conversation's pinned scientific context. Distinguish measured facts from diagnostic hypotheses. Never auto-approve QA decisions. Respond in ${language === 'ar' ? 'scientific Arabic' : 'scientific English'}.`,
         generation_config: { thinking_level: 'low' },
         store: false,
         response_format: {
@@ -2467,9 +2569,9 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
       });
 
       const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
-      const convId = `aiconv_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+      const auditConvId = `aiconv_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
       await db.insert(aiConversations).values({
-        id: convId,
+        id: auditConvId,
         ownerUserId: auth.userId,
         workspaceId: auth.workspaceId,
         endpoint: '/api/ai/copilot',
@@ -2478,7 +2580,43 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
         responseSummary: String(parsed.summaryAnswer || '').slice(0, 240),
       });
 
-      res.json({ ...parsed, sessionId: convId, redactedFieldsCount });
+      let savedAssistantTurn: Awaited<ReturnType<typeof appendCopilotMessageIdempotent>> | null = null;
+      if (verifiedConv) {
+        savedAssistantTurn = await appendCopilotMessageIdempotent({
+          conversationId: verifiedConv.id,
+          ownerUserId: auth.userId,
+          workspaceId: auth.workspaceId,
+          role: 'assistant',
+          content: String(parsed.summaryAnswer || 'No summary returned.'),
+          clientMessageId:
+            typeof assistantClientMessageId === 'string'
+              ? assistantClientMessageId
+              : typeof clientMessageId === 'string'
+                ? `${clientMessageId}:assistant`
+                : null,
+          structured: parsed,
+          contextSnapshotRef:
+            labContext?.chromatogram?.id ||
+            (verifiedConv.pinnedContextJson as { chromatogram?: { id?: string } })?.chromatogram?.id ||
+            null,
+          autoTitleIfDefault: false,
+        });
+      }
+
+      res.json({
+        ...parsed,
+        sessionId: auditConvId,
+        conversationId: verifiedConv?.id ?? null,
+        userMessage: savedUserTurn && savedUserTurn.ok ? savedUserTurn.message : null,
+        assistantMessage: savedAssistantTurn && savedAssistantTurn.ok ? savedAssistantTurn.message : null,
+        conversation:
+          savedAssistantTurn && savedAssistantTurn.ok
+            ? savedAssistantTurn.conversation
+            : savedUserTurn && savedUserTurn.ok
+              ? savedUserTurn.conversation
+              : null,
+        redactedFieldsCount,
+      });
     } catch (err) {
       console.error('[ChromAI Copilot Error]', err);
       res.status(502).json({ error: 'AI Laboratory Copilot failed.' });
@@ -2838,8 +2976,11 @@ Examine this chromatogram image/document (${sanitizeOriginalFilename(fileName)})
   // CHROMAI 5.0 — COMMERCIAL SAAS ROUTERS (ORGS, BILLING, PORTAL, REVIEWS,
   // METHOD LIBRARY, LAB BI, API/WEBHOOKS, ONBOARDING, PLATFORM ADMIN)
   // =========================================================================
-  router.use(createV5OrgBillingRouter());
+  router.use(createV5OrgBillingRouter(options));
   router.use(createV5WorkflowsBiRouter());
+  router.use('/molecules', createMolecularRouter(options));
+  router.use('/workflow-agent', createWorkflowAgentRouter(options));
+  router.use('/copilot', createCopilotConversationsRouter());
 
   return router;
 }
@@ -2851,5 +2992,27 @@ export function createChromAiExpressApp(options?: { disableRateLimits?: boolean 
   app.use(securityHeadersMiddleware);
   app.use(express.json({ limit: '16mb' }));
   app.use('/api', createChromAiApiRouter(options));
+  app.use(
+    (
+      err: Error & { status?: number; type?: string },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (err?.type === 'entity.too.large') {
+        res.status(413).json({ error: 'Request payload exceeds the 16 MB limit.' });
+        return;
+      }
+      if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+        res.status(400).json({ error: 'Malformed JSON request body.' });
+        return;
+      }
+      next(err);
+    }
+  );
   return app;
 }

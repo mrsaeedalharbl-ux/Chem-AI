@@ -3,18 +3,86 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  CheckCircle2,
   ChevronRight,
   HelpCircle,
   Info,
   X,
+  XCircle,
 } from 'lucide-react';
 import { Language, NavSection } from '../../i18n/translations';
 
 /**
- * ChromAI Reusable Design System Primitives
- * Enforces single-elevation flat scientific surfaces, hairline borders,
- * tabular numerals, WCAG AA contrast, zero decorative pills, and RTL/Dark parity.
+ * ChromAI Analytical Laboratory Design System Primitives
+ * Enforces flat single-elevation clinical surfaces, hairline borders,
+ * tabular numerals, WCAG AA contrast, non-hue-only status signaling,
+ * zero decorative pills, and full Arabic RTL + Dark Mode parity.
  */
+
+export interface ScientificPageHeaderProps {
+  techniqueMeta?: string;
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+}
+
+export const ScientificPageHeader: React.FC<ScientificPageHeaderProps> = ({
+  techniqueMeta,
+  title,
+  description,
+  actions,
+}) => (
+  <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 mb-5">
+    <div className="min-w-0">
+      {techniqueMeta && (
+        <div className="text-[11px] font-mono font-medium text-sky-700 dark:text-sky-400 tracking-wide">
+          {techniqueMeta}
+        </div>
+      )}
+      <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 mt-0.5 text-balance">
+        {title}
+      </h1>
+      {description && (
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-3xl leading-relaxed">
+          {description}
+        </p>
+      )}
+    </div>
+    {actions && (
+      <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>
+    )}
+  </div>
+);
+
+export interface StatusIndicatorProps {
+  tone: 'nominal' | 'warning' | 'critical' | 'info' | 'neutral';
+  label: string;
+  detail?: string;
+}
+
+export const StatusIndicator: React.FC<StatusIndicatorProps> = ({ tone, label, detail }) => {
+  const styles: Record<StatusIndicatorProps['tone'], string> = {
+    nominal: 'text-emerald-700 dark:text-emerald-400',
+    warning: 'text-amber-700 dark:text-amber-400',
+    critical: 'text-rose-700 dark:text-rose-400',
+    info: 'text-sky-700 dark:text-sky-400',
+    neutral: 'text-slate-600 dark:text-slate-400',
+  };
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${styles[tone]}`}>
+      {tone === 'nominal' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+      {tone === 'warning' && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+      {tone === 'critical' && <XCircle className="w-3.5 h-3.5 shrink-0" />}
+      {(tone === 'info' || tone === 'neutral') && <Info className="w-3.5 h-3.5 shrink-0" />}
+      <span>{label}</span>
+      {detail && (
+        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          · {detail}
+        </span>
+      )}
+    </span>
+  );
+};
 
 export interface MetricTileProps {
   label: string;
@@ -28,7 +96,7 @@ export interface MetricTileProps {
 
 const TONE_CLASSES: Record<NonNullable<MetricTileProps['tone']>, string> = {
   neutral: 'text-slate-900 dark:text-slate-50',
-  accent: 'text-blue-700 dark:text-blue-400',
+  accent: 'text-sky-700 dark:text-sky-400',
   success: 'text-emerald-700 dark:text-emerald-400',
   warning: 'text-amber-700 dark:text-amber-400',
   danger: 'text-rose-700 dark:text-rose-400',
@@ -43,26 +111,28 @@ export const MetricTile: React.FC<MetricTileProps> = ({
   actionLabel,
   onAction,
 }) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 transition-colors hover:border-slate-300 dark:hover:border-slate-700">
-    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
-    <div className="mt-1.5 flex items-baseline gap-1.5">
-      <span className={`text-2xl font-mono font-semibold tabular-nums ${TONE_CLASSES[tone]}`}>
-        {value}
-      </span>
-      {unit && (
-        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{unit}</span>
+  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 transition-colors hover:border-slate-300 dark:hover:border-slate-700 flex flex-col justify-between">
+    <div>
+      <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
+      <div className="mt-1.5 flex items-baseline gap-1.5">
+        <span className={`text-2xl font-mono font-semibold tabular-nums ${TONE_CLASSES[tone]}`}>
+          {value}
+        </span>
+        {unit && (
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{unit}</span>
+        )}
+      </div>
+      {sublabel && (
+        <div className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+          {sublabel}
+        </div>
       )}
     </div>
-    {sublabel && (
-      <div className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-        {sublabel}
-      </div>
-    )}
     {actionLabel && onAction && (
       <button
         type="button"
         onClick={onAction}
-        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+        className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap w-fit"
       >
         {actionLabel}
         <ChevronRight className="w-3 h-3 rtl:rotate-180" />
@@ -90,9 +160,9 @@ export const EmptyStateCard: React.FC<EmptyStateCardProps> = ({
   onSecondaryAction,
   icon,
 }) => (
-  <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg p-6 text-center flex flex-col items-center justify-center gap-2.5">
+  <div className="bg-slate-50/70 dark:bg-slate-900/60 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg p-6 text-center flex flex-col items-center justify-center gap-2.5">
     {icon && (
-      <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400">
+      <div className="w-9 h-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400">
         {icon}
       </div>
     )}
@@ -106,7 +176,7 @@ export const EmptyStateCard: React.FC<EmptyStateCardProps> = ({
           <button
             type="button"
             onClick={onAction}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-md transition-colors whitespace-nowrap"
           >
             {actionLabel}
             <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
@@ -217,7 +287,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             className={`px-3.5 py-2 text-xs font-medium text-white rounded-md whitespace-nowrap ${
               destructive
                 ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-blue-700 hover:bg-blue-800'
+                : 'bg-sky-700 hover:bg-sky-800'
             }`}
           >
             {confirmLabel}
@@ -236,12 +306,13 @@ interface GuidedWorkflowStep {
 }
 
 const CHROM_WORKFLOW_STEPS: GuidedWorkflowStep[] = [
-  { nav: 'import', stepNum: 1, labelEn: 'Upload & Validate', labelAr: 'رفع والتحقق' },
-  { nav: 'viewer', stepNum: 2, labelEn: 'Inspect Signal', labelAr: 'فحص الإشارة' },
-  { nav: 'peaks', stepNum: 3, labelEn: 'Detect Peaks', labelAr: 'اكتشاف القمم' },
-  { nav: 'integration', stepNum: 4, labelEn: 'Review Bounds', labelAr: 'مراجعة الحدود' },
-  { nav: 'quant', stepNum: 5, labelEn: 'Quantitate', labelAr: 'التحليل الكمي' },
-  { nav: 'reports', stepNum: 6, labelEn: 'Generate Report', labelAr: 'توليد التقرير' },
+  { nav: 'import', stepNum: 1, labelEn: 'Import', labelAr: 'الاستيراد' },
+  { nav: 'viewer', stepNum: 2, labelEn: 'Chromatogram', labelAr: 'الكروماتوجرام' },
+  { nav: 'peaks', stepNum: 3, labelEn: 'Peaks', labelAr: 'القمم' },
+  { nav: 'integration', stepNum: 4, labelEn: 'Integrate', labelAr: 'التكامل' },
+  { nav: 'molecules', stepNum: 5, labelEn: 'Structure', labelAr: 'البنية' },
+  { nav: 'quant', stepNum: 6, labelEn: 'Quantitate', labelAr: 'المعايرة' },
+  { nav: 'reports', stepNum: 7, labelEn: 'Report', labelAr: 'التقرير' },
 ];
 
 export const ChromatogramWorkflowBar: React.FC<{
@@ -257,32 +328,32 @@ export const ChromatogramWorkflowBar: React.FC<{
   return (
     <nav
       aria-label={isAr ? 'مراحل سير عمل التحليل الكروماتوغرافي' : 'Chromatography analytical workflow'}
-      className="mb-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between gap-3 overflow-x-auto no-print"
+      className="mb-4 bg-white dark:bg-slate-900 border border-[#dce4ee] dark:border-slate-800 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print"
     >
-      <ol className="flex items-center gap-1 sm:gap-2 min-w-max">
+      <ol className="flex flex-wrap items-center gap-1 min-w-0">
         {CHROM_WORKFLOW_STEPS.map((step, idx) => {
           const isCurrent = idx === activeIdx;
           const isPrior = idx < activeIdx;
           return (
-            <li key={step.nav} className="flex items-center gap-1 sm:gap-2">
+            <li key={step.nav} className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onNavigate(step.nav)}
                 aria-current={isCurrent ? 'step' : undefined}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isCurrent
-                    ? 'bg-blue-700 text-white'
+                    ? 'bg-[#0B1526] dark:bg-sky-700 text-white'
                     : isPrior
-                    ? 'text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'text-teal-700 dark:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <span
                   className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-mono ${
                     isCurrent
-                      ? 'bg-white/20 text-white'
+                      ? 'bg-sky-400/25 text-sky-200 dark:bg-white/20 dark:text-white'
                       : isPrior
-                      ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                      ? 'bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -291,13 +362,13 @@ export const ChromatogramWorkflowBar: React.FC<{
                 <span>{isAr ? step.labelAr : step.labelEn}</span>
               </button>
               {idx < CHROM_WORKFLOW_STEPS.length - 1 && (
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0 rtl:rotate-180" />
+                <ChevronRight className="w-3 h-3 text-slate-300 dark:text-slate-700 shrink-0 rtl:rotate-180" />
               )}
             </li>
           );
         })}
       </ol>
-      <span className="hidden xl:inline text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+      <span className="hidden lg:inline text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 border-s border-[#dce4ee] dark:border-slate-800 ps-3">
         {isAr ? `${peakCount} قمة نشطة` : `${peakCount} active peaks`}
       </span>
     </nav>
@@ -315,12 +386,20 @@ export interface ModuleContextGuide {
 
 export const MODULE_CONTEXT_GUIDES: Partial<Record<NavSection, ModuleContextGuide>> = {
   import: {
-    purposeEn: 'Start a new analysis by uploading your chromatogram file or digitizing a lab printout.',
-    purposeAr: 'ابدأ تحليلاً جديداً برفع ملف الكروماتوجرام أو رقمنة صورة/تقرير مطبوع.',
+    purposeEn: 'Start a new analytical session by uploading raw chromatogram files or digitizing a printed trace.',
+    purposeAr: 'ابدأ جلسة تحليل جديدة برفع ملفات الكروماتوجرام الخام أو رقمنة رسم مطبوع.',
     inputEn: 'CSV, TSV, TXT, Shimadzu LabSolutions export, XLSX, JCAMP-DX, or PNG/PDF.',
     inputAr: 'ملفات CSV وTSV وTXT وLabSolutions وXLSX وJCAMP-DX أو صور PNG/PDF.',
     outputEn: 'Validated immutable raw trace with noise, duplicate-timestamp, and sampling diagnostics.',
     outputAr: 'إشارة خام محمية وغير معدلة مع فحص الضوضاء والأزمنة المكررة ومعدل العينات.',
+  },
+  viewer: {
+    purposeEn: 'Inspect raw vs. processed detector traces, zoom into co-eluting regions, and audit peak metrics.',
+    purposeAr: 'افحص الإشارة الخام والمعالجة، كبّر مناطق التداخل، وراجع مؤشرات القمم التحليلية.',
+    inputEn: 'Active loaded chromatogram (GC, HPLC/UHPLC, or IC) and processing profile.',
+    inputAr: 'الكروماتوجرام النشط (GC أو HPLC/UHPLC أو IC) وملف المعالجة المختار.',
+    outputEn: 'Interactive chromatographic plot, peak inspection metrics, and compound linkage.',
+    outputAr: 'رسم كروماتوغرافي تفاعلي ومؤشرات القمم وربطها بالهوية الجزيئية.',
   },
   peaks: {
     purposeEn: 'Denoise raw detector data, remove baseline drift, and classify analytical peaks vs. noise.',
@@ -330,8 +409,24 @@ export const MODULE_CONTEXT_GUIDES: Partial<Record<NavSection, ModuleContextGuid
     outputEn: 'Accepted peaks with S/N, prominence, USP Tf, resolution Rs, and auditable rejected candidates.',
     outputAr: 'قمم مقبولة مع S/N والبروز وUSP Tf وRs وسجل كامل للمرشحين المستبعدين.',
   },
+  integration: {
+    purposeEn: 'Refine start/end integration bounds, perpendicular drops, and tangential skims with full audit history.',
+    purposeAr: 'ضبط حدود بداية ونهاية التكامل والانحدار العمودي والماسي مع سجل تدقيق كامل.',
+    inputEn: 'Selected analytical peak and manual boundary adjustments.',
+    inputAr: 'القمة التحليلية المختارة وحدود التكامل اليدوية.',
+    outputEn: 'Recalculated peak area, Area%, height, USP tailing factor, and auditable override record.',
+    outputAr: 'مساحة القمة المعاد حسابها والنسبة المئوية والارتفاع وعامل التذييل مع سجل التعديلات.',
+  },
+  molecules: {
+    purposeEn: 'Search chemical databases, inspect 2D/3D structures, analyze functional groups, and link candidate evidence to peaks.',
+    purposeAr: 'ابحث في قواعد البيانات الكيميائية، استعرض البنى ثنائية وثلاثية الأبعاد، واربط أدلة التعرف بالقمم.',
+    inputEn: 'Compound name, molecular formula, CAS, SMILES, InChIKey, or selected chromatographic/spectral peak.',
+    inputAr: 'اسم المركب أو الصيغة الجزيئية أو CAS أو SMILES أو InChIKey أو قمة تحليلية.',
+    outputEn: '2D OpenChemLib structure, interactive 3D conformer, physicochemical descriptors, and evidence-graded peak linkage.',
+    outputAr: 'بنية 2D و3D تفاعلية ومؤشرات فيزيائية-كيميائية وتوثيق مستوى دليل التعرف.',
+  },
   quant: {
-    purposeEn: 'Build weighted calibration curves and calculate unknown sample concentrations with uncertainty.',
+    purposeEn: 'Build weighted calibration curves and calculate unknown sample concentrations with ±U95 uncertainty.',
     purposeAr: 'بناء منحنيات معايرة موزونة وحساب تركيز العينات المجهولة مع الارتياب ±U95.',
     inputEn: 'Calibration standard levels (Area/Response vs. Concentration) and unknown peak responses.',
     inputAr: 'مستويات المعايرة القياسية واستجابات العينات المجهولة.',
@@ -402,14 +497,14 @@ export const ContextualGuideStrip: React.FC<{
     <div className="mb-4 no-print">
       <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
         <div className="flex items-center gap-2 min-w-0">
-          <Info className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+          <Info className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
           <span className="truncate">{isAr ? guide.purposeAr : guide.purposeEn}</span>
         </div>
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
         >
           <HelpCircle className="w-3.5 h-3.5" />
           {expanded
@@ -422,7 +517,7 @@ export const ContextualGuideStrip: React.FC<{
         </button>
       </div>
       {expanded && (
-        <div className="mt-2 p-3.5 rounded-lg bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div className="mt-2 p-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
             <div className="font-semibold text-slate-800 dark:text-slate-200">
               {isAr ? 'المدخلات المطلوبة' : 'Required Input'}

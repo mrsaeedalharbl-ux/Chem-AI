@@ -648,7 +648,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
             type: 'file',
             id: f.id,
             name: f.originalFilename,
-            downloadUrl: `/api/files/${encodeURIComponent(f.id)}/download?sig=${encodeURIComponent(signed.token)}`,
+            downloadUrl: `/api/files/${encodeURIComponent(f.id)}/download?token=${encodeURIComponent(signed.token)}`,
             expiresAt: signed.expiresAt,
           });
         }
@@ -666,7 +666,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
             type: 'report',
             id: r.id,
             name: `${r.title}.pdf`,
-            downloadUrl: `/api/files/${encodeURIComponent(r.fileId)}/download?sig=${encodeURIComponent(signed.token)}`,
+            downloadUrl: `/api/files/${encodeURIComponent(r.fileId)}/download?token=${encodeURIComponent(signed.token)}`,
             expiresAt: signed.expiresAt,
           });
         }
@@ -754,7 +754,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
       }
       if (
         analysisRow.ownerUserId !== auth.userId &&
-        analysisRow.organizationId !== auth.organizationId
+        (!analysisRow.organizationId || analysisRow.organizationId !== auth.organizationId)
       ) {
         res.status(403).json({ error: 'Access denied: analysis belongs to another organization.' });
         return;
@@ -844,7 +844,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
       }
       if (
         analysisRow.ownerUserId !== auth.userId &&
-        analysisRow.organizationId !== auth.organizationId
+        (!analysisRow.organizationId || analysisRow.organizationId !== auth.organizationId)
       ) {
         res.status(403).json({ error: 'Access denied: cross-organization review blocked.' });
         return;
@@ -1013,7 +1013,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
       }
       if (
         analysisRow.ownerUserId !== auth.userId &&
-        analysisRow.organizationId !== auth.organizationId
+        (!analysisRow.organizationId || analysisRow.organizationId !== auth.organizationId)
       ) {
         res.status(403).json({ error: 'Access denied.' });
         return;
@@ -1067,7 +1067,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
       }
       if (
         analysisRow.ownerUserId !== auth.userId &&
-        analysisRow.organizationId !== auth.organizationId
+        (!analysisRow.organizationId || analysisRow.organizationId !== auth.organizationId)
       ) {
         res.status(403).json({ error: 'Access denied.' });
         return;
@@ -1732,7 +1732,9 @@ export function createV5WorkflowsBiRouter(): express.Router {
   // PART 8 — SCOPED API KEYS, WEBHOOKS, OPENAPI & REST API v1
   // =========================================================================
   router.get('/openapi.json', (req, res) => {
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const rawHost = String(req.get('host') || 'localhost:3000').replace(/[^a-zA-Z0-9.:-]/g, '');
+    const proto = req.protocol === 'https' ? 'https' : 'http';
+    const origin = `${proto}://${rawHost || 'localhost:3000'}`;
     res.json(buildOpenApiSpec(origin));
   });
 
@@ -2223,7 +2225,7 @@ export function createV5WorkflowsBiRouter(): express.Router {
       const signed = createSignedDownloadToken(report.fileId, report.ownerUserId, 180);
       res.json({
         ok: true,
-        downloadUrl: `/api/files/${encodeURIComponent(report.fileId)}/download?sig=${encodeURIComponent(signed.token)}`,
+        downloadUrl: `/api/files/${encodeURIComponent(report.fileId)}/download?token=${encodeURIComponent(signed.token)}`,
         expiresAt: signed.expiresAt,
       });
     }

@@ -10,10 +10,12 @@ import {
   History,
   Layers,
   RotateCcw,
+  Search,
   Sliders,
   Undo2,
   X,
 } from 'lucide-react';
+import { ChromatogramIcon, PeakIntegrationIcon } from './ui/ScientificIcons';
 import {
   buildProfileParams,
   processChromatogram,
@@ -41,6 +43,8 @@ import { Language, TRANSLATIONS } from '../i18n/translations';
 import { buildXlsxUint8Array } from '../utils/safeXlsx';
 import { ChromatogramChart } from './ChromatogramChart';
 import { InfoTooltip } from './InfoTooltip';
+import { PeakCompoundPanel } from './molecular/PeakCompoundPanel';
+import { MolecularCompoundRecord, PeakCompoundLink } from '../engine/molecularTypes';
 
 interface ChromatogramWorkspaceViewProps {
   mode: 'viewer' | 'peaks' | 'integration';
@@ -54,6 +58,10 @@ interface ChromatogramWorkspaceViewProps {
   onUpdateManualOverride: (override: ManualPeakOverride) => void;
   onResetManualOverride: (peakId: string) => void;
   onAskAiAboutPeak: (peakId: string) => void;
+  peakLinks?: Record<string, PeakCompoundLink>;
+  onSavePeakLink?: (link: PeakCompoundLink) => void;
+  onClearPeakLink?: (datasetId: string, peakId: string) => void;
+  onOpenInMolecularStudio?: (compound: MolecularCompoundRecord, peakId: string) => void;
   onNotify?: (variant: 'success' | 'error' | 'info', title: string, message?: string) => void;
 }
 
@@ -92,6 +100,10 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
   onUpdateManualOverride,
   onResetManualOverride,
   onAskAiAboutPeak,
+  peakLinks,
+  onSavePeakLink,
+  onClearPeakLink,
+  onOpenInMolecularStudio,
   onNotify,
 }) => {
   const t = TRANSLATIONS[language];
@@ -112,9 +124,10 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
   // Baseline comparison drawer
   const [showBaselineCompare, setShowBaselineCompare] = useState<boolean>(false);
 
-  // Table view, classification filter, sorting
+  // Table view, classification filter, search, sorting
   const [tableScope, setTableScope] = useState<'accepted' | 'all-candidates'>('accepted');
   const [classFilter, setClassFilter] = useState<'all' | PeakClassification>('all');
+  const [peakSearch, setPeakSearch] = useState<string>('');
   const [sortKey, setSortKey] = useState<SortKey>('rt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [highlightedCandidate, setHighlightedCandidate] = useState<PeakCandidate | null>(null);
@@ -366,10 +379,20 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
 
   // Filtered & sorted accepted peaks
   const sortedPeaks = useMemo(() => {
-    const filtered =
-      classFilter === 'all'
-        ? [...processed.peaks]
-        : processed.peaks.filter((p) => (p.classification ?? 'confirmed') === classFilter);
+    const q = peakSearch.trim().toLowerCase();
+    const filtered = processed.peaks.filter((p) => {
+      if (classFilter !== 'all' && (p.classification ?? 'confirmed') !== classFilter) return false;
+      if (!q) return true;
+      const linkedName = peakLinks?.[`${processed.raw.id}::${p.id}`]?.compound?.name ?? '';
+      return (
+        p.id.toLowerCase().includes(q) ||
+        p.label.toLowerCase().includes(q) ||
+        linkedName.toLowerCase().includes(q) ||
+        p.retentionTime.toFixed(3).includes(q) ||
+        (p.classification ?? 'confirmed').toLowerCase().includes(q) ||
+        p.flags.some((f) => f.toLowerCase().includes(q))
+      );
+    });
     const mult = sortDir === 'asc' ? 1 : -1;
     filtered.sort((a, b) => {
       switch (sortKey) {
@@ -393,15 +416,24 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
       }
     });
     return filtered;
-  }, [processed.peaks, classFilter, sortKey, sortDir]);
+  }, [processed.peaks, processed.raw.id, peakLinks, peakSearch, classFilter, sortKey, sortDir]);
 
   // Filtered & sorted all candidates (accepted + uncertain + rejected pool)
   const sortedCandidates = useMemo(() => {
     const base = processed.candidates ?? [];
-    const filtered =
-      classFilter === 'all'
-        ? [...base]
-        : base.filter((c) => c.classification === classFilter);
+    const q = peakSearch.trim().toLowerCase();
+    const filtered = base.filter((c) => {
+      if (classFilter !== 'all' && c.classification !== classFilter) return false;
+      if (!q) return true;
+      return (
+        c.id.toLowerCase().includes(q) ||
+        (c.acceptedPeakId?.toLowerCase().includes(q) ?? false) ||
+        c.retentionTime.toFixed(3).includes(q) ||
+        c.classification.toLowerCase().includes(q) ||
+        c.status.toLowerCase().includes(q) ||
+        c.reasons.some((r) => r.toLowerCase().includes(q))
+      );
+    });
     const mult = sortDir === 'asc' ? 1 : -1;
     filtered.sort((a, b) => {
       switch (sortKey) {
@@ -542,52 +574,61 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
     <div className="space-y-5">
       {/* Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <div>
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
-            {mode === 'viewer'
-              ? t.nav.viewer
-              : mode === 'peaks'
-              ? t.nav.peaks
-              : t.nav.integration}
-          </h1>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
-            <span>{processed.raw.name}</span>
-            <span>·</span>
-            <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-              {processed.peaks.length} {isAr ? 'مقبولة' : 'accepted'}
-            </span>
-            <span>·</span>
-            <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
-              {processed.totalUncertainCount ?? 0} {isAr ? 'غير مؤكدة' : 'uncertain'}
-            </span>
-            <span>·</span>
-            <span className="font-mono tabular-nums text-rose-700 dark:text-rose-400">
-              {processed.totalRejectedCount ?? 0} {isAr ? 'مرفوضة' : 'rejected'}
-            </span>
-            <span>·</span>
-            <span className="font-mono tabular-nums">
-              RMS = {processed.noiseRms.toFixed(3)} {processed.raw.signalUnit}
-            </span>
-            {processed.processingTimeMs !== undefined && (
-              <>
-                <span>·</span>
-                <span className="font-mono tabular-nums">
-                  {processed.processingTimeMs.toFixed(1)} ms ({processed.raw.times.length.toLocaleString()} pts)
-                </span>
-              </>
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[#0B1526] text-sky-400 dark:bg-sky-950/70 dark:text-sky-300 border border-[#1D3252] dark:border-sky-900/60 flex items-center justify-center shrink-0 mt-0.5">
+            {mode === 'integration' ? (
+              <PeakIntegrationIcon className="w-4.5 h-4.5" />
+            ) : (
+              <ChromatogramIcon className="w-4.5 h-4.5" />
             )}
-            {processed.raw.isSynthetic && (
-              <>
-                <span>·</span>
-                <span className="text-amber-700 dark:text-amber-400 font-medium">{t.badges.synthetic}</span>
-              </>
-            )}
-            {processed.raw.isImageApproximate && (
-              <>
-                <span>·</span>
-                <span className="text-amber-700 dark:text-amber-400 font-medium">{t.badges.imageApprox}</span>
-              </>
-            )}
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+              {mode === 'viewer'
+                ? t.nav.viewer
+                : mode === 'peaks'
+                ? t.nav.peaks
+                : t.nav.integration}
+            </h1>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+              <span className="font-medium text-slate-700 dark:text-slate-300">{processed.raw.name}</span>
+              <span>·</span>
+              <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                {processed.peaks.length} {isAr ? 'مقبولة' : 'accepted'}
+              </span>
+              <span>·</span>
+              <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                {processed.totalUncertainCount ?? 0} {isAr ? 'غير مؤكدة' : 'uncertain'}
+              </span>
+              <span>·</span>
+              <span className="font-mono tabular-nums text-rose-700 dark:text-rose-400">
+                {processed.totalRejectedCount ?? 0} {isAr ? 'مرفوضة' : 'rejected'}
+              </span>
+              <span>·</span>
+              <span className="font-mono tabular-nums">
+                RMS = {processed.noiseRms.toFixed(3)} {processed.raw.signalUnit}
+              </span>
+              {processed.processingTimeMs !== undefined && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono tabular-nums">
+                    {processed.processingTimeMs.toFixed(1)} ms ({processed.raw.times.length.toLocaleString()} pts)
+                  </span>
+                </>
+              )}
+              {processed.raw.isSynthetic && (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-700 dark:text-amber-400 font-medium">{t.badges.synthetic}</span>
+                </>
+              )}
+              {processed.raw.isImageApproximate && (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-700 dark:text-amber-400 font-medium">{t.badges.imageApprox}</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -613,8 +654,8 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                 }
                 className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
                   params.integrationMethod === opt.id
-                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 {isAr ? opt.ar : opt.en}
@@ -1779,6 +1820,20 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                       : 'Tip: Drag the green (L) and red (R) boundary handles directly on the chart for live recalculation.'}
                   </p>
                 </div>
+
+                {/* Peak-to-Compound Molecular Intelligence */}
+                {onSavePeakLink && onClearPeakLink && onOpenInMolecularStudio && (
+                  <PeakCompoundPanel
+                    language={language}
+                    datasetId={processed.raw.id}
+                    peak={selectedPeak}
+                    link={peakLinks?.[`${processed.raw.id}::${selectedPeak.id}`] ?? null}
+                    onSaveLink={onSavePeakLink}
+                    onClearLink={onClearPeakLink}
+                    onOpenInMolecularStudio={onOpenInMolecularStudio}
+                    onNotify={onNotify}
+                  />
+                )}
               </>
             )}
           </div>
@@ -1786,8 +1841,8 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
       </div>
 
       {/* Interactive Peak & Candidate Analysis Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white dark:bg-slate-900 border border-[#dce4ee] dark:border-slate-800 rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#dce4ee] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
               {isAr ? 'جدول تحليل القمم والمرشحين' : 'Peak Analysis & Candidate Classification Table'}
@@ -1798,7 +1853,7 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                 onClick={() => setTableScope('accepted')}
                 className={`px-2.5 py-1 rounded font-medium ${
                   tableScope === 'accepted'
-                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -1809,7 +1864,7 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                 onClick={() => setTableScope('all-candidates')}
                 className={`px-2.5 py-1 rounded font-medium ${
                   tableScope === 'all-candidates'
-                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -1821,6 +1876,28 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                aria-label={isAr ? 'بحث في جدول القمم' : 'Search peak table'}
+                value={peakSearch}
+                onChange={(e) => setPeakSearch(e.target.value)}
+                placeholder={isAr ? 'ابحث بالقمة، RT، المركب...' : 'Search ID, RT, compound...'}
+                className="w-44 sm:w-52 ps-8 pe-6 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-600"
+              />
+              {peakSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPeakSearch('')}
+                  aria-label="Clear peak search"
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
             <select
               aria-label="Filter by peak classification"
               value={classFilter}
@@ -1840,7 +1917,7 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
             <button
               type="button"
               onClick={handleExportPeakTableCsv}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               <Download className="w-3 h-3" />
               CSV
@@ -1848,7 +1925,7 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
             <button
               type="button"
               onClick={handleExportPeakTableXlsx}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               <FileSpreadsheet className="w-3 h-3" />
               Excel
@@ -1858,53 +1935,53 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
 
         <div className={tableScope === 'all-candidates' ? 'overflow-x-auto max-h-[480px] overflow-y-auto' : 'overflow-x-auto'}>
           {tableScope === 'accepted' ? (
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+            <table className="chromai-sci-table">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2 text-start font-medium">ID</th>
-                  <th className="px-3 py-2 text-start font-medium">{isAr ? 'التصنيف' : 'Class'}</th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('rt')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-start">ID</th>
+                  <th className="text-start">{isAr ? 'التصنيف' : 'Class'}</th>
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('rt')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       RT ({processed.raw.timeUnit}) <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">Start–End</th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('width')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-end">Start–End</th>
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('width')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       Width / FWHM <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('height')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('height')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       Height <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('prominence')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('prominence')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       Prom <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('area')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('area')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       Area <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('areaPct')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
-                      Area % <ArrowUpDown className="w-3 h-3" />
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('areaPct')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
+                      Area (%) <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">
-                    <button type="button" onClick={() => toggleSort('snr')} className="inline-flex items-center gap-0.5 hover:text-blue-700">
+                  <th className="text-end">
+                    <button type="button" onClick={() => toggleSort('snr')} className="inline-flex items-center gap-0.5 hover:text-sky-700 dark:hover:text-sky-400">
                       S/N <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-end font-medium">USP Tf</th>
-                  <th className="px-3 py-2 text-start font-medium">{isAr ? 'العلامات / التكامل' : 'Flags & Mode'}</th>
-                  <th className="px-3 py-2 text-end font-medium">{isAr ? 'إجراء' : 'Action'}</th>
+                  <th className="text-end">USP Tf</th>
+                  <th className="text-start">{isAr ? 'العلامات / التكامل' : 'Flags & Mode'}</th>
+                  <th className="text-end">{isAr ? 'إجراء' : 'Action'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody>
                 {sortedPeaks.map((pk) => {
                   const isSel = pk.id === selectedPeak?.id;
                   const cls = pk.classification ?? 'confirmed';
@@ -1914,45 +1991,50 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                       onClick={() => onSelectPeak(pk.id)}
                       className={`cursor-pointer transition-colors ${
                         isSel
-                          ? 'bg-blue-50/80 dark:bg-blue-950/40'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          ? 'bg-sky-50/90 dark:bg-sky-950/40'
+                          : ''
                       }`}
                     >
-                      <td className="px-3 py-2 font-mono font-semibold text-blue-700 dark:text-blue-400">
-                        {pk.id}
+                      <td className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                        <div>{pk.id}</div>
+                        {peakLinks?.[`${processed.raw.id}::${pk.id}`]?.compound && (
+                          <div className="text-[10px] font-sans font-medium text-teal-700 dark:text-teal-400 truncate max-w-[128px]">
+                            {peakLinks[`${processed.raw.id}::${pk.id}`].compound!.name}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-3 py-2">
+                      <td>
                         <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${CLASSIFICATION_STYLES[cls]}`}>
                           {cls}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">{pk.retentionTime.toFixed(3)}</td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <td className="text-end font-mono tabular-nums">{pk.retentionTime.toFixed(3)}</td>
+                      <td className="text-end font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {pk.startTime.toFixed(2)}–{pk.endTime.toFixed(2)}
                       </td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">
+                      <td className="text-end font-mono tabular-nums">
                         {pk.width.toFixed(3)} / {pk.widthHalfHeight.toFixed(3)}
                       </td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">{pk.height.toFixed(2)}</td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">
+                      <td className="text-end font-mono tabular-nums">{pk.height.toFixed(2)}</td>
+                      <td className="text-end font-mono tabular-nums">
                         {(pk.prominence ?? pk.height).toFixed(2)}
                       </td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">{pk.area.toFixed(3)}</td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">{pk.areaPercent.toFixed(2)}%</td>
-                      <td className="px-3 py-2 text-end font-mono tabular-nums">{pk.snr.toFixed(1)}</td>
+                      <td className="text-end font-mono tabular-nums">{pk.area.toFixed(3)}</td>
+                      <td className="text-end font-mono tabular-nums">{pk.areaPercent.toFixed(2)}%</td>
+                      <td className="text-end font-mono tabular-nums">{pk.snr.toFixed(1)}</td>
                       <td
-                        className={`px-3 py-2 text-end font-mono tabular-nums ${
+                        className={`text-end font-mono tabular-nums ${
                           pk.isTailing || pk.isFronting ? 'text-amber-600 dark:text-amber-400 font-semibold' : ''
                         }`}
                       >
                         {pk.tailingFactor.toFixed(2)}
                       </td>
-                      <td className="px-3 py-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <td className="text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {pk.integrationModeUsed}
                         {pk.flags.length > 0 ? ` · ${pk.flags.join(', ')}` : ''}
                       </td>
-                      <td className="px-3 py-2 text-end">
-                        {pk.candidateId && (
+                      <td className="text-end">
+                        {pk.candidateId ? (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1963,6 +2045,8 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                           >
                             {isAr ? 'استبعاد' : 'Reject'}
                           </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
                     </tr>
@@ -1972,16 +2056,16 @@ export const ChromatogramWorkspaceView: React.FC<ChromatogramWorkspaceViewProps>
                   <tr>
                     <td colSpan={13} className="px-4 py-8 text-center text-slate-500">
                       {isAr
-                        ? 'لا توجد قمم مقبولة ضمن الفلتر والعتبات الحالية.'
-                        : 'No accepted peaks match the current filter and thresholds.'}
+                        ? 'لا توجد قمم مقبولة ضمن الفلتر والبحث الحالي.'
+                        : 'No accepted peaks match the current search and filter.'}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           ) : (
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+            <table className="chromai-sci-table">
+              <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="px-3 py-2 text-start font-medium">Status</th>
                   <th className="px-3 py-2 text-start font-medium">Class</th>
